@@ -19,6 +19,18 @@ func ssNode(method, password string) *specnode.Node {
 	}
 }
 
+func trojanNode(password string) *specnode.Node {
+	return &specnode.Node{
+		SchemaVersion: "1.0",
+		ID:            "n2",
+		Protocol:      "trojan",
+		Server:        "127.0.0.1",
+		Port:          443,
+		Security:      &specnode.Security{Type: "tls"},
+		Trojan:        &specnode.CredTrojan{Password: password},
+	}
+}
+
 func TestSelfdevEligible(t *testing.T) {
 	cases := []struct {
 		name string
@@ -35,8 +47,30 @@ func TestSelfdevEligible(t *testing.T) {
 			return n
 		}(), false, "plugin transport"},
 		{"multi psk", ssNode("2022-blake3-aes-256-gcm", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="), false, "multi-segment PSK"},
-		{"not shadowsocks", &specnode.Node{Protocol: "trojan"}, false, "not a shadowsocks"},
+		{"not shadowsocks", &specnode.Node{Protocol: "trojan"}, false, "missing trojan credentials"},
+		{"not a self-developed protocol", &specnode.Node{Protocol: "vmess"}, false, "not a self-developed protocol"},
 		{"missing creds", &specnode.Node{Protocol: "shadowsocks"}, false, "missing"},
+		{"trojan eligible", trojanNode("pw"), true, ""},
+		{"trojan ws out", func() *specnode.Node {
+			n := trojanNode("pw")
+			n.Transport = &specnode.Transport{Type: "ws", Path: "/ws"}
+			return n
+		}(), false, "out of scope"},
+		{"trojan fp out", func() *specnode.Node {
+			n := trojanNode("pw")
+			n.Security.Fingerprint = "chrome"
+			return n
+		}(), false, "uTLS fingerprint"},
+		{"trojan security missing", func() *specnode.Node {
+			n := trojanNode("pw")
+			n.Security = nil
+			return n
+		}(), false, "not tls"},
+		{"trojan raw with transport fields", func() *specnode.Node {
+			n := trojanNode("pw")
+			n.Transport = &specnode.Transport{Type: "tcp", Path: "/x"}
+			return n
+		}(), false, "transport fields"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

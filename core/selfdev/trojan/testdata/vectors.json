@@ -1,0 +1,632 @@
+{
+ "version": 1,
+ "note": "TEST-ONLY vector set for the self-developed Trojan engine. All passwords in this file are dedicated test values, never used by any real node.",
+ "vectors": [
+  {
+   "id": "A-01",
+   "priority": "P0",
+   "category": "auth",
+   "inputs": {
+    "password": "trojan-test-001",
+    "passwordHex": "74726f6a616e2d746573742d303031"
+   },
+   "expected": {
+    "sha224Hex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508"
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python hashlib.sha224 crosscheck (crosscheck.py)"
+   ]
+  },
+  {
+   "id": "A-02",
+   "priority": "P0",
+   "category": "auth",
+   "inputs": {
+    "password": "01234567890123456789012345678901234567890123456789012345678901234567890123456789",
+    "passwordHex": "3031323334353637383930313233343536373839303132333435363738393031323334353637383930313233343536373839303132333435363738393031323334353637383930313233343536373839"
+   },
+   "expected": {
+    "sha224Hex": "6d95fe68e347d8fca58d98ac6881c74b2745fa55274dcd2adb63d6da"
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python hashlib.sha224 crosscheck (crosscheck.py)"
+   ],
+   "notes": "80 ASCII characters."
+  },
+  {
+   "id": "A-03",
+   "priority": "P0",
+   "category": "auth",
+   "inputs": {
+    "password": "密码测试-🔑-trojan",
+    "passwordHex": "e5af86e7a081e6b58be8af952df09f94912d74726f6a616e"
+   },
+   "expected": {
+    "sha224Hex": "2240171f03a96a512ddd37a0a25c7c61947fd699d5a180fc0b04086f"
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python hashlib.sha224 crosscheck (crosscheck.py)"
+   ],
+   "notes": "Non-ASCII password; SHA224 input is the password's UTF-8 bytes."
+  },
+  {
+   "id": "A-04",
+   "priority": "P0",
+   "category": "auth",
+   "inputs": {
+    "password": "p@ss w0rd!# $%^\u0026*",
+    "passwordHex": "70407373207730726421232024255e262a"
+   },
+   "expected": {
+    "sha224Hex": "d2ad57683155b970a0bfc52b7002a9a27c85ee624daf2b123774ca04"
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python hashlib.sha224 crosscheck (crosscheck.py)"
+   ],
+   "notes": "Spaces and special characters."
+  },
+  {
+   "id": "A-05",
+   "priority": "P0",
+   "category": "auth",
+   "inputs": {
+    "password": "x",
+    "passwordHex": "78"
+   },
+   "expected": {
+    "sha224Hex": "54a2f7f92a5f975d8096af77a126edda7da60c5aa872ef1b871701ae"
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python hashlib.sha224 crosscheck (crosscheck.py)"
+   ],
+   "notes": "Single-character password."
+  },
+  {
+   "id": "A-06",
+   "priority": "P0",
+   "category": "auth",
+   "inputs": {
+    "password": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+    "passwordHex": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c"
+   },
+   "expected": {
+    "sha224Hex": "bea05f0bec879f8e0775d32c873b112802c57dab23595a752e44acf9"
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python hashlib.sha224 crosscheck (crosscheck.py)"
+   ],
+   "notes": "200-character password."
+  },
+  {
+   "id": "H-01",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "203.0.113.7",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 443
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a0101cb00710701bb0d0a",
+    "totalLen": 68
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "IPv4 target."
+  },
+  {
+   "id": "H-02",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "example.com",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 80
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a01030b6578616d706c652e636f6d00500d0a",
+    "totalLen": 76
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Domain target."
+  },
+  {
+   "id": "H-03",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "2001:db8::1",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 8080
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a010420010db80000000000000000000000011f900d0a",
+    "totalLen": 80
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "IPv6 target."
+  },
+  {
+   "id": "H-04",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "a",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 80
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a0103016100500d0a",
+    "totalLen": 66
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Single-character domain."
+  },
+  {
+   "id": "H-05",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 443
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a01033f62626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626201bb0d0a",
+    "totalLen": 128
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "63-character single-label domain (label length boundary)."
+  },
+  {
+   "id": "H-06",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 443
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a0103ff6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622e6363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363632e6464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464642e65656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656501bb0d0a",
+    "totalLen": 320
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "255-character domain: 4 x 63-char labels + 3 dots = 255 bytes total including dots; the 1-byte length field counts the full domain string including dots."
+  },
+  {
+   "id": "H-07",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "UDP_ASSOCIATE",
+    "cmdByte": 3,
+    "host": "192.0.2.1",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 53
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a0301c000020100350d0a",
+    "totalLen": 68
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "UDP ASSOCIATE header (same layout, CMD 0x03)."
+  },
+  {
+   "id": "H-08",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "198.51.100.23",
+    "password": "01234567890123456789012345678901234567890123456789012345678901234567890123456789",
+    "passwordRef": "A-02",
+    "port": 8443
+   },
+   "expected": {
+    "authHex": "6d95fe68e347d8fca58d98ac6881c74b2745fa55274dcd2adb63d6da",
+    "headerHex": "36643935666536386533343764386663613538643938616336383831633734623237343566613535323734646364326164623633643664610d0a0101c633641720fb0d0a",
+    "totalLen": 68
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "IPv4 target with the 80-char password (A-02)."
+  },
+  {
+   "id": "H-09",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "example.com",
+    "password": "密码测试-🔑-trojan",
+    "passwordRef": "A-03",
+    "port": 80
+   },
+   "expected": {
+    "authHex": "2240171f03a96a512ddd37a0a25c7c61947fd699d5a180fc0b04086f",
+    "headerHex": "32323430313731663033613936613531326464643337613061323563376336313934376664363939643561313830666330623034303836660d0a01030b6578616d706c652e636f6d00500d0a",
+    "totalLen": 76
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Domain target with the non-ASCII password (A-03); auth input is UTF-8 bytes."
+  },
+  {
+   "id": "H-10",
+   "priority": "P1",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "127.0.0.1",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 0
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a01017f00000100000d0a",
+    "totalLen": 68
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Port 0 encodes as 0x0000; the wire format is well-defined, server-side acceptance is a rig question."
+  },
+  {
+   "id": "H-11",
+   "priority": "P0",
+   "category": "header",
+   "inputs": {
+    "cmd": "CONNECT",
+    "cmdByte": 1,
+    "host": "::1",
+    "password": "trojan-test-001",
+    "passwordRef": "A-01",
+    "port": 443
+   },
+   "expected": {
+    "authHex": "f233eaf45239d1c5f64870aa3d5904daacfe7c498d923223efe34508",
+    "headerHex": "66323333656166343532333964316335663634383730616133643539303464616163666537633439386439323332323365666533343530380d0a01040000000000000000000000000000000101bb0d0a",
+    "totalLen": 80
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent header assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "IPv6 loopback target."
+  },
+  {
+   "id": "U-01",
+   "priority": "P0",
+   "category": "udp",
+   "inputs": {
+    "host": "8.8.8.8",
+    "payload": "68656c6c6f",
+    "payloadLen": 5,
+    "payloadPattern": "payload[i]=byte((i*7+3)\u00260xff)",
+    "port": 53
+   },
+   "expected": {
+    "lengthField": 5,
+    "packetHex": "0108080808003500050d0a68656c6c6f",
+    "totalLen": 16
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent UDP packet assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Small IPv4 payload."
+  },
+  {
+   "id": "U-02",
+   "priority": "P0",
+   "category": "udp",
+   "inputs": {
+    "host": "example.com",
+    "payload": "",
+    "payloadLen": 0,
+    "payloadPattern": "payload[i]=byte((i*7+3)\u00260xff)",
+    "port": 53
+   },
+   "expected": {
+    "lengthField": 0,
+    "packetHex": "030b6578616d706c652e636f6d003500000d0a",
+    "totalLen": 19
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent UDP packet assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Empty payload: length field 0, no bytes after CRLF. Whether a zero-length packet is accepted is undetermined by the spec (route spec §6 item 2); acceptance is decided by trojan-go live test, the encoding itself is fixed here."
+  },
+  {
+   "id": "U-03",
+   "priority": "P0",
+   "category": "udp",
+   "inputs": {
+    "host": "2001:db8::53",
+    "payload": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc",
+    "payloadLen": 512,
+    "payloadPattern": "payload[i]=byte((i*7+3)\u00260xff)",
+    "port": 53
+   },
+   "expected": {
+    "lengthField": 512,
+    "packetHex": "0420010db8000000000000000000000053003502000d0a030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc",
+    "totalLen": 535
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent UDP packet assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "IPv6 target, 512-byte deterministic payload."
+  },
+  {
+   "id": "U-04",
+   "priority": "P0",
+   "category": "udp",
+   "inputs": {
+    "host": "192.0.2.200",
+    "payload": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc",
+    "payloadLen": 1024,
+    "payloadPattern": "payload[i]=byte((i*7+3)\u00260xff)",
+    "port": 1234
+   },
+   "expected": {
+    "lengthField": 1024,
+    "packetHex": "01c00002c804d204000d0a030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc",
+    "totalLen": 1035
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent UDP packet assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "1024-byte deterministic payload."
+  },
+  {
+   "id": "U-05",
+   "priority": "P0",
+   "category": "udp",
+   "inputs": {
+    "host": "10.0.0.1",
+    "payload": "00",
+    "payloadLen": 1,
+    "payloadPattern": "payload[i]=byte((i*7+3)\u00260xff)",
+    "port": 9
+   },
+   "expected": {
+    "lengthField": 1,
+    "packetHex": "010a000001000900010d0a00",
+    "totalLen": 12
+   },
+   "sources": [
+    "Trojan spec §2.2 (trojan-gfw protocol page)",
+    "Python independent UDP packet assembly (crosscheck.py)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Single zero byte payload."
+  },
+  {
+   "id": "N-01",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "password": ""
+   },
+   "expected": {
+    "kind": "KindInvalidConfig",
+    "reason": "empty password"
+   },
+   "sources": [
+    "Trojan spec §2.3 (KindInvalidConfig)",
+    "Python crosscheck.py (independent encoder rejects)"
+   ],
+   "notes": "Empty password is a parser-level counterexample (route spec §2.3); the engine must reject with KindInvalidConfig before any dial."
+  },
+  {
+   "id": "N-02",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "hostLen": 256,
+    "port": 443
+   },
+   "expected": {
+    "kind": "KindInvalidConfig",
+    "reason": "domain length 256 exceeds the 1-byte length field maximum 255 and cannot be encoded"
+   },
+   "sources": [
+    "Trojan spec §2.3 (KindInvalidConfig)",
+    "Python crosscheck.py (independent encoder rejects)"
+   ],
+   "notes": "Single 256-byte label: exceeds both the 255-byte domain cap and the 63-byte label cap."
+  },
+  {
+   "id": "N-03",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "example.com",
+    "port": 65536
+   },
+   "expected": {
+    "kind": "KindInvalidConfig",
+    "reason": "port 65536 does not fit in the 2-byte big-endian port field"
+   },
+   "sources": [
+    "Trojan spec §2.3 (KindInvalidConfig)",
+    "Python crosscheck.py (independent encoder rejects)"
+   ]
+  },
+  {
+   "id": "N-04",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "example.com",
+    "port": -1
+   },
+   "expected": {
+    "kind": "KindInvalidConfig",
+    "reason": "negative port cannot be encoded"
+   },
+   "sources": [
+    "Trojan spec §2.3 (KindInvalidConfig)",
+    "Python crosscheck.py (independent encoder rejects)"
+   ]
+  },
+  {
+   "id": "N-05",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "8.8.8.8",
+    "packetHex": "01080808080035000a0d0a616263",
+    "port": 53
+   },
+   "expected": {
+    "failStage": "UDP packet decode: length field 10 exceeds the 3 available payload bytes",
+    "kind": "protocol_error"
+   },
+   "sources": [
+    "Trojan spec §4.4 (malformed UDP packet decode)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Truncated payload: the decoder must fail, not wait forever or resync on the short bytes."
+  },
+  {
+   "id": "N-06",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "8.8.8.8",
+    "packetHex": "0108080808003500000d0a61626364",
+    "port": 53
+   },
+   "expected": {
+    "failStage": "UDP packet decode: length field 0 but 4 trailing payload bytes present",
+    "kind": "protocol_error"
+   },
+   "sources": [
+    "Trojan spec §4.4 (malformed UDP packet decode)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Per route spec §4.4 the expected outcome is protocol_error. Adjudication note: whether a decoder must treat the trailing bytes as the next packet or as an error is decided by the trojan-go live test; this vector records the spec §4.4 expectation."
+  },
+  {
+   "id": "N-07",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "",
+    "packetHex": "0201020304003500000d0a",
+    "port": 53
+   },
+   "expected": {
+    "failStage": "UDP packet decode: unknown ATYP 0x02",
+    "kind": "protocol_error"
+   },
+   "sources": [
+    "Trojan spec §4.4 (malformed UDP packet decode)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Only ATYP 0x01/0x03/0x04 are defined; any other value must fail the decode."
+  },
+  {
+   "id": "N-08",
+   "priority": "P0",
+   "category": "negative",
+   "inputs": {
+    "host": "",
+    "packetHex": "010808",
+    "port": 0
+   },
+   "expected": {
+    "failStage": "UDP packet decode: ATYP 0x01 address truncated after 2 of 4 bytes",
+    "kind": "protocol_error"
+   },
+   "sources": [
+    "Trojan spec §4.4 (malformed UDP packet decode)",
+    "live interop vs trojan-go v0.10.6 / sing-box v1.14.4 (rig, pending)"
+   ],
+   "notes": "Truncated address header: the decoder must fail, not read past the packet boundary."
+  }
+ ]
+}

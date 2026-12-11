@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ import (
 	"openproxy/core/killswitch"
 	"openproxy/core/routecfg"
 	"openproxy/core/selfdev/shadowsocks"
+	"openproxy/core/selfdev/trojan"
 	"openproxy/core/singbox"
 	"openproxy/core/specnode"
 )
@@ -270,6 +272,16 @@ func (a *Adapter) startRouted(ctx context.Context, n *specnode.Node, nodeID stri
 	if mode == "" {
 		mode = kernel.ModeManual
 	}
+	if a.Policy() == PolicySelfdev && trojanHardInvalid(n) {
+		return kernel.NewError(kernel.KindInvalidConfig, "selfdev.Start",
+			"trojan node with raw/tcp transport carries transport fields (path/host/serviceName) that belong to an out-of-scope transport", nil)
+	}
+	if a.Policy() == PolicySelfdev && n.Protocol == "trojan" {
+		if ok, why := selfdevEligible(n); !ok {
+			return kernel.NewError(kernel.KindUnsupported, "selfdev.Start",
+				"trojan node is out of scope for the self-developed engine: "+why, nil)
+		}
+	}
 	backend, reason := a.route(n)
 	if backend == BackendSelfdev && mode == kernel.ModeManual {
 		return a.startPlane(ctx, n, nodeID, opts, reason)
@@ -291,8 +303,8 @@ func (a *Adapter) startRouted(ctx context.Context, n *specnode.Node, nodeID stri
 }
 
 // startPlane brings up the self-developed forwarding plane for
-// one Shadowsocks node, under the same platform gates the
-// sing-box adapter applies.
+// one Shadowsocks or Trojan node, under the same platform gates
+// the sing-box adapter applies.
 func (a *Adapter) startPlane(ctx context.Context, n *specnode.Node, nodeID string, opts kernel.PlatformOptions, reason string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -308,8 +320,7 @@ func (a *Adapter) startPlane(ctx context.Context, n *specnode.Node, nodeID strin
 	if st := a.sb.Status().State; st == kernel.StateRunning || st == kernel.StateStarting || st == kernel.StateStopping {
 		return kernel.NewError(kernel.KindWrongState, "Start", "kernel already running or transitioning", nil)
 	}
-	cred := n.Shadowsocks
-	client, err := shadowsocks.NewClient(cred.Method, cred.Password)
+	eng, err := a.engineFor(n)
 	if err != nil {
 		return a.failPlaneStart(asKernelError(err))
 	}
@@ -317,7 +328,7 @@ func (a *Adapter) startPlane(ctx context.Context, n *specnode.Node, nodeID strin
 	if err != nil {
 		return a.failPlaneStart(asKernelError(err))
 	}
-	pl := newPlane(client, n, eval, a.logf, a.opts.ListenHost, a.opts.ListenPort)
+	pl := newPlane(eng, n, eval, a.logf, a.opts.ListenHost, a.opts.ListenPort)
 	a.mu.Lock()
 	a.pState = kernel.StateStarting
 	a.pSince = time.Now()
@@ -355,6 +366,41 @@ func asKernelError(err error) *kernel.Error {
 		return ke
 	}
 	return kernel.NewError(kernel.KindInternal, "selfdev.Start", "self-developed plane failed", err)
+}
+
+// engineFor builds the self-developed engine for a node the
+// policy already routed to the self-developed backend. The
+// caller guarantees eligibility; the engine constructors still
+// validate defensively.
+func (a *Adapter) engineFor(n *specnode.Node) (engineClient, error) {
+	switch n.Protocol {
+	case "shadowsocks":
+		client, err := shadowsocks.NewClient(n.Shadowsocks.Method, n.Shadowsocks.Password)
+		if err != nil {
+			return nil, err
+		}
+		return ssEngine{c: client}, nil
+	case "trojan":
+		sec := n.Security
+		var sni string
+		var alpn []string
+		var insecure bool
+		if sec != nil {
+			sni, alpn, insecure = sec.ServerName, sec.ALPN, sec.AllowInsecure
+		}
+		client, err := trojan.NewClient(trojan.Config{
+			Password:      n.Trojan.Password,
+			ServerName:    sni,
+			ALPN:          alpn,
+			AllowInsecure: insecure,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return trojanEngine{c: client}, nil
+	}
+	return nil, kernel.NewError(kernel.KindUnsupported, "selfdev.engineFor",
+		"no self-developed engine for protocol "+n.Protocol, nil)
 }
 
 // Stop tears down whichever backend is running. Idempotent.
@@ -454,6 +500,25 @@ func (a *Adapter) TestHandshakeNode(ctx context.Context, n *specnode.Node) (*ker
 	if err := a.ValidateSpec(ctx, n); err != nil {
 		return nil, err
 	}
+	// A raw/tcp Trojan node carrying transport fields is a
+	// config contradiction (spec 02 section 2.3): under the
+	// selfdev policy it is an error, not a silent reroute.
+	if a.Policy() == PolicySelfdev && trojanHardInvalid(n) {
+		return nil, kernel.NewError(kernel.KindInvalidConfig, "selfdev.TestHandshake",
+			"trojan node with raw/tcp transport carries transport fields (path/host/serviceName) that belong to an out-of-scope transport", nil)
+	}
+	// Under the selfdev policy an out-of-scope Trojan node is
+	// an error, not a silent reroute to sing-box (spec 02
+	// section 4.4): the forced-selfdev gear exists to prove
+	// the self-developed path, so falling back would hide the
+	// gap. (Under auto/singbox the same node routes to
+	// sing-box with the reason logged, per section 3.3.)
+	if a.Policy() == PolicySelfdev && n.Protocol == "trojan" {
+		if ok, why := selfdevEligible(n); !ok {
+			return nil, kernel.NewError(kernel.KindUnsupported, "selfdev.TestHandshake",
+				"trojan node is out of scope for the self-developed engine: "+why, nil)
+		}
+	}
 	backend, reason := a.route(n)
 	if backend == BackendSelfdev {
 		res, err := a.selfdevHandshake(ctx, n)
@@ -497,25 +562,89 @@ func (a *Adapter) route(n *specnode.Node) (backend, reason string) {
 // selfdevEligible reports whether the self-developed engine may
 // serve this node at all. Out-of-scope shapes (plugin
 // transports, multi-segment PSK, methods outside the 7) are
-// fixed to sing-box with the reason recorded (spec section 2).
+// fixed to sing-box with the reason recorded (spec section 2);
+// Trojan's v1 scope is spec 02 section 2.3.
 func selfdevEligible(n *specnode.Node) (bool, string) {
-	if n == nil || n.Protocol != "shadowsocks" {
-		return false, "not a shadowsocks node"
+	if n == nil {
+		return false, "missing node"
 	}
-	cred := n.Shadowsocks
-	if cred == nil {
-		return false, "missing shadowsocks credentials"
+	switch n.Protocol {
+	case "shadowsocks":
+		cred := n.Shadowsocks
+		if cred == nil {
+			return false, "missing shadowsocks credentials"
+		}
+		if _, ok := shadowsocks.LookupMethod(cred.Method); !ok {
+			return false, "method outside the self-developed scope: " + cred.Method
+		}
+		if cred.Plugin != "" || cred.PluginOpts != "" {
+			return false, "plugin transport is out of scope (plugin=" + cred.Plugin + ")"
+		}
+		if shadowsocks.IsMultiPSK(cred.Method, cred.Password) {
+			return false, "multi-segment PSK is out of scope"
+		}
+		return true, ""
+	case "trojan":
+		return trojanEligible(n)
 	}
-	if _, ok := shadowsocks.LookupMethod(cred.Method); !ok {
-		return false, "method outside the self-developed scope: " + cred.Method
+	return false, "not a self-developed protocol: " + n.Protocol
+}
+
+// trojanEligible applies the Trojan v1 scope (spec 02
+// section 2.3). Out-of-scope nodes route to sing-box; the
+// config-contradiction shape (raw TCP carrying transport
+// fields) is handled separately by trojanHardInvalid, which
+// the selfdev policy reports as an error instead of silently
+// routing away.
+func trojanEligible(n *specnode.Node) (bool, string) {
+	if n.Trojan == nil {
+		return false, "missing trojan credentials"
 	}
-	if cred.Plugin != "" || cred.PluginOpts != "" {
-		return false, "plugin transport is out of scope (plugin=" + cred.Plugin + ")"
+	if n.Trojan.Password == "" {
+		return false, "trojan password is empty"
 	}
-	if shadowsocks.IsMultiPSK(cred.Method, cred.Password) {
-		return false, "multi-segment PSK is out of scope"
+	// C-1 (spec 02 section 2.3): security missing, or not tls,
+	// is refused exactly like the control group refuses it -
+	// never silently normalised to tls.
+	if n.Security == nil || n.Security.Type == "" || n.Security.Type != "tls" {
+		return false, "trojan security is missing or not tls"
 	}
-	return true, ""
+	sec := n.Security
+	if sec.Fingerprint != "" {
+		return false, "uTLS fingerprint (fp) is out of scope for the self-developed engine"
+	}
+	if sec.CertificatePinSHA256 != "" {
+		return false, "certificate pinning is out of scope for the self-developed engine"
+	}
+	switch n.TransportType() {
+	case "raw", "tcp", "":
+		if t := n.Transport; t != nil && t.HeaderType == "http" {
+			return false, "http header camouflage on a raw/tcp trojan node is out of scope"
+		}
+		if trojanHardInvalid(n) {
+			return false, "raw/tcp trojan node carries transport fields (path/host/serviceName) that belong to an out-of-scope transport"
+		}
+		return true, ""
+	}
+	return false, "transport " + n.TransportType() + " is out of scope for the self-developed engine"
+}
+
+// trojanHardInvalid reports the config-contradiction shape of
+// spec 02 section 2.3: a raw/tcp Trojan node carrying fields
+// that only belong to an out-of-scope transport (path, host,
+// serviceName). Such a node must be rejected, never silently
+// ignored into a bare-TCP dial.
+func trojanHardInvalid(n *specnode.Node) bool {
+	if n == nil || n.Protocol != "trojan" {
+		return false
+	}
+	switch n.TransportType() {
+	case "raw", "tcp", "":
+	default:
+		return false
+	}
+	t := n.Transport
+	return t != nil && (t.Path != "" || t.Host != "" || t.ServiceName != "")
 }
 
 func nodeFingerprint(n *specnode.Node) string {
@@ -525,6 +654,15 @@ func nodeFingerprint(n *specnode.Node) string {
 	fmt.Fprintf(h, "%s|%s|%d|", n.Protocol, n.Server, n.Port)
 	if c := n.Shadowsocks; c != nil {
 		fmt.Fprintf(h, "%s|%s|%s|%s", c.Method, c.Password, c.Plugin, c.PluginOpts)
+	}
+	if c := n.Trojan; c != nil {
+		fmt.Fprintf(h, "trojan|%s", c.Password)
+	}
+	if s := n.Security; s != nil {
+		fmt.Fprintf(h, "|sec:%s|%s|%v|%v|%s|%s", s.Type, s.ServerName, s.ALPN, s.AllowInsecure, s.Fingerprint, s.CertificatePinSHA256)
+	}
+	if t := n.Transport; t != nil {
+		fmt.Fprintf(h, "|tr:%s|%s|%s|%s", t.Type, t.Path, t.Host, t.ServiceName)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -549,6 +687,9 @@ func (a *Adapter) pin(n *specnode.Node) {
 // fetching ProbeURL; any well-formed HTTP response proves the
 // data path.
 func (a *Adapter) selfdevHandshake(ctx context.Context, n *specnode.Node) (*kernel.HandshakeResult, error) {
+	if n.Protocol == "trojan" {
+		return a.trojanHandshake(ctx, n)
+	}
 	res := &kernel.HandshakeResult{NodeID: n.ID, TestedAt: time.Now()}
 	cred := n.Shadowsocks
 	client, err := shadowsocks.NewClient(cred.Method, cred.Password)
@@ -617,6 +758,106 @@ func (a *Adapter) selfdevHandshake(ctx context.Context, n *specnode.Node) (*kern
 	res.OK = true
 	res.Latency = time.Since(start)
 	return res, nil
+}
+
+// probeIdentityMarker is the identity string a controlled
+// probe endpoint must return in its response body for a Trojan
+// handshake test to count as successful (spec 02 section 3.2).
+// The default probe (generate_204) carries no body, so it is
+// identified instead by its 204 status with an empty body - a
+// fallback site answering 200 with an HTML page satisfies
+// neither, which is exactly the false-positive the identity
+// check exists to catch. A fallback site crafted to answer
+// 204-empty would still fake this check; that residual risk is
+// recorded in the S1 run record, not hidden.
+const probeIdentityMarker = "RELAVIA-TROJAN-PROBE"
+
+// trojanHandshake performs the probe with the self-developed
+// Trojan engine, with the response-identity check of spec 02
+// section 3.2: a plain HTTP response is not enough, because a
+// wrong password is silently fallen back to an ordinary web
+// site by the server. The probe must either be the known
+// 204-empty answer of the default probe endpoint, or carry the
+// identity marker in its body.
+func (a *Adapter) trojanHandshake(ctx context.Context, n *specnode.Node) (*kernel.HandshakeResult, error) {
+	res := &kernel.HandshakeResult{NodeID: n.ID, TestedAt: time.Now()}
+	eng, err := a.engineFor(n)
+	if err != nil {
+		res.Error = kernel.NewError(kernel.KindHandshakeFailed, "selfdev.TestHandshake",
+			"self-developed engine refused the node", err)
+		return res, nil
+	}
+	client := eng.(trojanEngine).c
+	probe, err := url.Parse(a.opts.ProbeURL)
+	if err != nil || probe.Host == "" {
+		return nil, kernel.NewError(kernel.KindInternal, "selfdev.TestHandshake",
+			"invalid probe URL", err)
+	}
+	probeHost := probe.Hostname()
+	probePort := 80
+	if p := probe.Port(); p != "" {
+		fmt.Sscanf(p, "%d", &probePort)
+	}
+	parentCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.opts.ProbeTimeout)
+		defer cancel()
+	}
+	serverAddr := net.JoinHostPort(n.Server, strconv.Itoa(n.Port))
+	target := shadowsocks.Addr{Host: probeHost, Port: probePort}
+
+	start := time.Now()
+	conn, err := client.DialTCP(ctx, serverAddr, target)
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	path := probe.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, probe.Host)
+	if _, err := io.WriteString(conn, req); err != nil {
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	_ = resp.Body.Close()
+	if !trojanProbeIdentityOK(resp.StatusCode, body) {
+		res.Error = kernel.NewError(kernel.KindHandshakeFailed, "selfdev.TestHandshake",
+			"probe response failed the identity check (not the expected probe endpoint answer)", nil)
+		return res, nil
+	}
+	res.OK = true
+	res.Latency = time.Since(start)
+	return res, nil
+}
+
+// trojanProbeIdentityOK is the identity predicate of spec 02
+// section 3.2, kept as a pure function so the differential rig
+// can test it directly: 204 with an empty body (the default
+// probe endpoint), or a body carrying the identity marker.
+func trojanProbeIdentityOK(status int, body []byte) bool {
+	if status == http.StatusNoContent && len(body) == 0 {
+		return true
+	}
+	return strings.Contains(string(body), probeIdentityMarker)
 }
 
 // asHandshakeError maps an engine failure onto the probe

@@ -55,11 +55,11 @@ type dnsResolver struct {
 
 	// Tunnel transports, supplied by the plane.
 	dialTunnelTCP func(ctx context.Context, target shadowsocks.Addr) (net.Conn, error)
-	openTunnelUDP func(ctx context.Context) (*shadowsocks.PacketConn, error)
+	openTunnelUDP func(ctx context.Context) (packetConn, error)
 
 	udpMu sync.Mutex // guards udpPC creation/close
 	pcMu  sync.Mutex // serializes whole exchanges on the shared DNS PacketConn: a reader that drops a mismatched-ID datagram would eat another exchange's answer
-	udpPC *shadowsocks.PacketConn
+	udpPC packetConn
 }
 
 func (r *dnsResolver) close() {
@@ -217,7 +217,7 @@ func tlsServerName(spec routecfg.DNSServerSpec) string {
 
 // tunnelUDP returns the shared PacketConn used for DNS over the
 // tunnel, opening it on first use.
-func (r *dnsResolver) tunnelUDP(ctx context.Context) (*shadowsocks.PacketConn, error) {
+func (r *dnsResolver) tunnelUDP(ctx context.Context) (packetConn, error) {
 	r.udpMu.Lock()
 	defer r.udpMu.Unlock()
 	if r.udpPC != nil {
@@ -363,7 +363,7 @@ func udpConnExchange(ctx context.Context, conn net.Conn, wire []byte, id uint16)
 // packetExchange speaks UDP DNS through the Shadowsocks packet
 // session: the query rides the tunnel as one datagram to the
 // DNS server, the answer comes back the same way.
-func packetExchange(ctx context.Context, pc *shadowsocks.PacketConn, server shadowsocks.Addr, wire []byte, id uint16) ([]byte, error) {
+func packetExchange(ctx context.Context, pc packetConn, server shadowsocks.Addr, wire []byte, id uint16) ([]byte, error) {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = pc.SetDeadline(dl)
 	} else {

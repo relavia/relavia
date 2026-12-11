@@ -49,8 +49,14 @@ const (
 )
 
 type plane struct {
-	client     *shadowsocks.Client
-	node       *specnode.Node
+	// dialTCP / openUDP are the engine's outbound face, bound
+	// to this plane's node by the composite adapter (either
+	// engine implements engineClient; the plane never knows
+	// which protocol it serves).
+	dialTCP func(ctx context.Context, target shadowsocks.Addr) (net.Conn, error)
+	openUDP func(ctx context.Context) (packetConn, error)
+	node    *specnode.Node
+	// serverAddr is retained for log messages only.
 	serverAddr string
 	eval       *policyEval
 	dns        *dnsResolver
@@ -77,7 +83,7 @@ type plane struct {
 	udpAssocs map[string]*udpAssoc
 }
 
-func newPlane(client *shadowsocks.Client, node *specnode.Node, eval *policyEval,
+func newPlane(eng engineClient, node *specnode.Node, eval *policyEval,
 	logf func(format string, args ...any), listenHost string, listenPort int) *plane {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -85,10 +91,16 @@ func newPlane(client *shadowsocks.Client, node *specnode.Node, eval *policyEval,
 	if listenHost == "" {
 		listenHost = "127.0.0.1"
 	}
+	serverAddr := net.JoinHostPort(node.Server, strconv.Itoa(node.Port))
 	p := &plane{
-		client:     client,
+		dialTCP: func(ctx context.Context, target shadowsocks.Addr) (net.Conn, error) {
+			return eng.DialTCP(ctx, serverAddr, target)
+		},
+		openUDP: func(ctx context.Context) (packetConn, error) {
+			return eng.DialUDP(ctx, serverAddr)
+		},
 		node:       node,
-		serverAddr: net.JoinHostPort(node.Server, strconv.Itoa(node.Port)),
+		serverAddr: serverAddr,
 		eval:       eval,
 		logf:       logf,
 		host:       listenHost,
@@ -99,10 +111,10 @@ func newPlane(client *shadowsocks.Client, node *specnode.Node, eval *policyEval,
 	p.dns = &dnsResolver{
 		eval: eval,
 		dialTunnelTCP: func(ctx context.Context, target shadowsocks.Addr) (net.Conn, error) {
-			return client.DialTCP(ctx, p.serverAddr, target)
+			return p.dialTCP(ctx, target)
 		},
-		openTunnelUDP: func(ctx context.Context) (*shadowsocks.PacketConn, error) {
-			return client.DialUDP(ctx, p.serverAddr)
+		openTunnelUDP: func(ctx context.Context) (packetConn, error) {
+			return p.openUDP(ctx)
 		},
 	}
 	return p
@@ -328,7 +340,7 @@ func (p *plane) dialTarget(ctx context.Context, target shadowsocks.Addr) (net.Co
 		}
 		return conn, socksRepSuccess, nil
 	default: // proxy through the self-developed engine; the NAME is carried to the egress
-		conn, err := p.client.DialTCP(ctx, p.serverAddr, target)
+		conn, err := p.dialTCP(ctx, target)
 		if err != nil {
 			return nil, socksRepFor(err), err
 		}
@@ -590,7 +602,7 @@ type udpAssoc struct {
 	clientSrc *net.UDPAddr
 
 	mu       sync.Mutex
-	enginePC *shadowsocks.PacketConn
+	enginePC packetConn
 	directLn *net.UDPConn
 	closed   bool
 
@@ -704,9 +716,9 @@ func (p *plane) handleUDPPacket(packet []byte, src *net.UDPAddr) {
 	}
 }
 
-// engine returns the association's Shadowsocks packet session,
+// engine returns the association's packet session,
 // opening it (and its reply pump) on first use.
-func (a *udpAssoc) engine(ctx context.Context) (*shadowsocks.PacketConn, error) {
+func (a *udpAssoc) engine(ctx context.Context) (packetConn, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed {
@@ -715,7 +727,7 @@ func (a *udpAssoc) engine(ctx context.Context) (*shadowsocks.PacketConn, error) 
 	if a.enginePC != nil {
 		return a.enginePC, nil
 	}
-	pc, err := a.plane.client.DialUDP(ctx, a.plane.serverAddr)
+	pc, err := a.plane.openUDP(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +737,7 @@ func (a *udpAssoc) engine(ctx context.Context) (*shadowsocks.PacketConn, error) 
 	return pc, nil
 }
 
-func (a *udpAssoc) enginePump(pc *shadowsocks.PacketConn) {
+func (a *udpAssoc) enginePump(pc packetConn) {
 	defer a.plane.wg.Done()
 	buf := make([]byte, 65535)
 	for {
