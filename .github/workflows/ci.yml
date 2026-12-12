@@ -33,9 +33,25 @@ jobs:
           curl -fsSL -o /tmp/ssrust.tar.xz https://github.com/shadowsocks/shadowsocks-rust/releases/download/v1.25.0/shadowsocks-v1.25.0.x86_64-unknown-linux-gnu.tar.xz
           mkdir -p /tmp/ssrust && tar -xJf /tmp/ssrust.tar.xz -C /tmp/ssrust
           echo "RELAVIA_SSSERVER=/tmp/ssrust/ssserver" >> "$GITHUB_ENV"
+      - name: Install trojan-go (Trojan differential rig server A)
+        # Pinned to v0.10.6, the version locked by the Trojan
+        # route S0 verification. Test peer only: not linked into
+        # or distributed with the product.
+        run: |
+          curl -fsSL -o /tmp/trojan-go.zip https://github.com/p4gefau1t/trojan-go/releases/download/v0.10.6/trojan-go-linux-amd64.zip
+          echo "764480722783a6d76ed8401f6d2f1d87d8df7e60bf261f69c67eb94b77e732af  /tmp/trojan-go.zip" | sha256sum -c -
+          mkdir -p /tmp/trojan-go && unzip -q /tmp/trojan-go.zip -d /tmp/trojan-go
+          chmod +x /tmp/trojan-go/trojan-go
+          echo "RELAVIA_TROJANGO=/tmp/trojan-go/trojan-go" >> "$GITHUB_ENV"
       - name: Test selfdev differential rig (official build tags)
         working-directory: core
-        run: go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 20m ./selfdev/...
+        run: |
+          set +e
+          set -o pipefail
+          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 20m -v ./selfdev/... 2>&1 | tee /tmp/selfdev-rig.log
+          rc=${PIPESTATUS[0]}
+          python3 ../scripts/ci-annotation.py trojan /tmp/selfdev-rig.log "$rc"
+          exit "$rc"
       - name: Fuzz selfdev decoders (short runs)
         working-directory: core
         run: |
@@ -136,7 +152,12 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
           echo "NDK: $ANDROID_NDK_HOME"
-          ./android/openvpn3/build-openvpn3-android.sh arm64-v8a
+          set +e
+          set -o pipefail
+          ./android/openvpn3/build-openvpn3-android.sh arm64-v8a 2>&1 | tee /tmp/openvpn3-android.log
+          rc=${PIPESTATUS[0]}
+          python3 scripts/ci-annotation.py tail /tmp/openvpn3-android.log "$rc"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
           ls -la android/app/src/main/jniLibs/arm64-v8a/libovpn3android.so
           ls android/app/src/main/java/net/openvpn/ovpn3/ | wc -l
       - name: Upload OpenVPN 3 android inputs (consumed by the android and repro jobs)
