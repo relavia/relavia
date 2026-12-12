@@ -130,8 +130,17 @@ jobs:
         # red line (docs/openvpn3许可证审查.md §3).
         run: |
           sudo apt-get update
-          sudo apt-get install -y swig cmake ninja-build
+          sudo apt-get install -y swig ninja-build
           swig -version | head -2
+          # Pin CMake 3.31: the runner's CMake 4.5 rejects the
+          # pre-3.5 policy minimum in the pinned vcpkg baseline's
+          # xxhash port (CI run 48986913321). The vcpkg baseline
+          # and OpenVPN 3 commit are pinned, so their build tool
+          # is pinned too rather than following ubuntu-latest.
+          python3 -m venv /tmp/cmake-venv
+          /tmp/cmake-venv/bin/pip install --quiet cmake==3.31.6
+          echo "/tmp/cmake-venv/bin" >> "$GITHUB_PATH"
+          /tmp/cmake-venv/bin/cmake --version | head -1
       - name: Checkout vcpkg (pinned baseline)
         run: |
           git clone https://github.com/microsoft/vcpkg.git /tmp/vcpkg

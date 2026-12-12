@@ -31,18 +31,27 @@ def main() -> int:
     if mode == "trojan":
         keep = []
         for line in lines:
-            if "TestTrojanRig" in line and re.search(r"(--- PASS|--- FAIL|--- SKIP)", line):
-                keep.append(line.strip())
-            elif re.search(r"(trojan_rig_test\.go:[0-9]+:|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped)", line):
-                keep.append(line.strip())
+            stripped = line.strip()
+            # Top-level Trojan verdicts plus the UDP subtests: the
+            # full verbose inventory exceeds annotation limits.
+            if re.search(r"^--- (PASS|FAIL|SKIP): TestTrojanRig\w+ \(", stripped):
+                keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestTrojanRigInteropUDP/", stripped):
+                keep.append(stripped)
+            elif re.search(
+                r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence)",
+                line,
+            ):
+                keep.append(stripped)
         if rc != 0:
-            # Include package failures and panics, without drowning
-            # the annotation in unrelated verbose rig measurements.
-            for line in lines:
-                if re.search(r"(panic:|^FAIL\s|^--- FAIL)", line):
-                    stripped = line.strip()
-                    if stripped not in keep:
-                        keep.append(stripped)
+            # Put the context immediately before each failure first,
+            # so truncation can never hide the concrete error.
+            contexts = []
+            for i, line in enumerate(lines):
+                if re.search(r"^--- FAIL", line.strip()) or "panic:" in line:
+                    contexts.extend(x.strip() for x in lines[max(0, i - 18) : i + 1])
+                    contexts.append("--")
+            keep = contexts + keep
         title = "Trojan differential rig evidence"
         body = "\n".join(keep) or "No Trojan rig result lines found in log."
     elif mode == "tail":
@@ -59,8 +68,8 @@ def main() -> int:
 
     # Stay comfortably below annotation limits while retaining the
     # beginning (test inventory) and end (verdict/failure).
-    if len(body) > 7500:
-        body = body[:3500] + "\n... [annotation truncated] ...\n" + body[-3500:]
+    if len(body) > 3600:
+        body = body[:1800] + "\n... [annotation truncated] ...\n" + body[-1700:]
     level = "error" if rc != 0 else "notice"
     print(f"::{level} title={escape(title)}::{escape(body)}")
     return 0
