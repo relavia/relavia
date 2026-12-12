@@ -1517,6 +1517,16 @@ func TestTrojanRigUDPServerSide(t *testing.T) {
 	certs := makeRigCerts(t)
 	ctx := context.Background()
 	target := shadowsocks.Addr{Host: "127.0.0.1", Port: 19091}
+	// The expected control total depends on the environment,
+	// measured rather than assumed: where UDP loopback works
+	// (CI) both 16-byte packets are counted (32); where the
+	// sandbox blocks the forward, the relay exits after the
+	// first (16). CI run 48989630553 measured 32.
+	_, udpWorks := udpEchoServer(t)
+	wantControl := 16
+	if udpWorks {
+		wantControl = 32
+	}
 
 	// Launch trojan-go with its log on disk so the test can
 	// read what the server received.
@@ -1601,6 +1611,16 @@ func TestTrojanRigUDPServerSide(t *testing.T) {
 		}
 		return out
 	}
+	waitSummaries := func(n int) []int {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			recvs := summaryRecv()
+			if len(recvs) >= n || time.Now().After(deadline) {
+				return recvs
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 
 	// Control connection: two normal packets. If the second
 	// write fails, a forward failure alone closes the
@@ -1634,19 +1654,19 @@ func TestTrojanRigUDPServerSide(t *testing.T) {
 	_, afterErr := pc.WriteTo([]byte("selfdev-after-empty"), target)
 	time.Sleep(500 * time.Millisecond)
 	_ = pc.Close()
-	recvs := summaryRecv()
+	recvs := waitSummaries(2)
 	t.Logf("empty-first connection: post-empty write err=%v; server summary recv=%v", afterErr, recvs)
-	// Connections close in order: control (16 = first 5-byte
-	// packet on the wire), empty-first (11 = the length-0
+	// Connections close in order: control (16 per 5-byte packet;
+	// see wantControl above), empty-first (11 = the length-0
 	// packet on the wire: 7 addr + 2 length + 2 CRLF + 0).
 	if len(recvs) < 2 {
 		t.Fatalf("trojan-go logged %d connection summaries, want >= 2: %v", len(recvs), recvs)
 	}
-	if recvs[0] != 16 {
-		t.Fatalf("control connection summary recv=%d, want 16 (first 5-byte packet)", recvs[0])
+	if recvs[0] != wantControl {
+		t.Fatalf("control connection summary recv=%d, want %d (udpWorks=%v)", recvs[0], wantControl, udpWorks)
 	}
 	if recvs[1] == 11 {
-		t.Logf("empty-packet adjudication (trojan-go v0.10.6): the length-0 datagram was read and counted (11 wire bytes) - ACCEPTED at the framing layer; the association then closed only because the sandbox blocks the UDP forward (sendto: operation not permitted), which also closes normal connections after their first packet")
+		t.Logf("empty-packet adjudication (trojan-go v0.10.6): the length-0 datagram was read and counted (11 wire bytes) - ACCEPTED at the framing layer; the following packet was not counted")
 	} else {
 		t.Fatalf("empty-packet adjudication: empty-first connection summary recv=%d, want 11 (the length-0 packet) - the server did not count the empty datagram", recvs[1])
 	}
@@ -1666,7 +1686,12 @@ func TestTrojanRigUDPServerSide(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(500 * time.Millisecond)
-	after := summaryRecv()
+	// Where UDP works the association stays open after a packet
+	// to a dead target, so trojan-go writes its close summary
+	// only when the SOCKS control connection goes away.
+	_ = assoc.ctrl.Close()
+	_ = assoc.pc.Close()
+	after := waitSummaries(before + 1)
 	t.Logf("trojan-go summary recv after control packet: %v", after)
 	if len(after) <= before {
 		t.Fatalf("trojan-go logged no new connection summary for the control group's UDP packet - control UDP ASSOCIATE not delivered (summaries: %v)", after)
