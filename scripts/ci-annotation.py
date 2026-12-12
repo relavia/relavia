@@ -31,14 +31,15 @@ def main() -> int:
     if mode == "trojan":
         keep = []
         for line in lines:
-            if "TestTrojanRig" in line and re.search(r"(=== RUN|--- PASS|--- FAIL|--- SKIP)", line):
+            if "TestTrojanRig" in line and re.search(r"(--- PASS|--- FAIL|--- SKIP)", line):
                 keep.append(line.strip())
-            elif re.search(r"(UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|empty-packet adjudication|C-2 evidence)", line):
+            elif re.search(r"(trojan_rig_test\.go:[0-9]+:|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped)", line):
                 keep.append(line.strip())
         if rc != 0:
-            # Include the first concrete failures, not just names.
+            # Include package failures and panics, without drowning
+            # the annotation in unrelated verbose rig measurements.
             for line in lines:
-                if re.search(r"(_test\.go:[0-9]+:|panic:|FAIL\s)", line):
+                if re.search(r"(panic:|^FAIL\s|^--- FAIL)", line):
                     stripped = line.strip()
                     if stripped not in keep:
                         keep.append(stripped)
@@ -47,16 +48,9 @@ def main() -> int:
     elif mode == "tail":
         if rc == 0:
             return 0
-        interesting = [
-            line.rstrip()
-            for line in lines
-            if re.search(r"(error|failed|failure|fatal|not found|no such|cannot|denied|undefined|CMake Error)", line, re.I)
-        ]
-        selected = interesting[-40:]
-        tail = lines[-40:]
-        for line in tail:
-            if line.rstrip() not in selected:
-                selected.append(line.rstrip())
+        # The caller appends the failing sub-build logs last, so
+        # the final lines are the decisive ones.
+        selected = [line.rstrip() for line in lines[-90:]]
         title = "CI failure log tail"
         body = "\n".join(selected) or "Log was empty."
     else:

@@ -156,6 +156,14 @@ jobs:
           set -o pipefail
           ./android/openvpn3/build-openvpn3-android.sh arm64-v8a 2>&1 | tee /tmp/openvpn3-android.log
           rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "== toolchain =="
+              uname -a; cmake --version | head -1; ninja --version; echo "NDK=$ANDROID_NDK_HOME"
+              echo "== vcpkg sub-build logs =="
+              find /tmp/vcpkg/buildtrees -maxdepth 2 -name '*.log' -print | sort | tail -20 | while read -r f; do echo "-- $f"; tail -60 "$f"; done
+            } >> /tmp/openvpn3-android.log 2>&1
+          fi
           python3 scripts/ci-annotation.py tail /tmp/openvpn3-android.log "$rc"
           if [ "$rc" -ne 0 ]; then exit "$rc"; fi
           ls -la android/app/src/main/jniLibs/arm64-v8a/libovpn3android.so
