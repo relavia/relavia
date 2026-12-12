@@ -174,8 +174,14 @@ func spawnSession(ctx context.Context, bin *BinaryInfo, n *specnode.Node, opts O
 	go s.pumpOutput(stderr, &outputWG)
 	go s.consumeEvents()
 	go func() {
-		s.waitErr = cmd.Wait()
+		// Drain the pipes before Wait: exec.Cmd.Wait closes the
+		// StdoutPipe/StderrPipe ends, so calling it first can
+		// discard the child's final lines -- exactly the
+		// AUTH_FAILED line a fast-exiting process prints last,
+		// which made auth failures intermittently classify as a
+		// bare process exit (CI run 48990087732).
 		outputWG.Wait()
+		s.waitErr = cmd.Wait()
 		if s.mgmt != nil {
 			s.mgmt.close()
 		}
