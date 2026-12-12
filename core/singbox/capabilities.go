@@ -222,7 +222,11 @@ func (a *Adapter) Capabilities() kernel.Capabilities {
 			kernel.TransportNative: {Security: []kernel.SecurityType{kernel.SecurityAEAD}, UDP: true},
 		}},
 		kernel.ProtocolTrojan: {Transports: map[kernel.TransportType]kernel.TransportSupport{
-			kernel.TransportTCP:   {Security: tlsOnly},
+			// UDP is reported only for raw TCP, the transport whose
+			// complete UDP ASSOCIATE loopback CI proved for both
+			// the self-developed and sing-box clients against both
+			// reference servers (run 48990443350).
+			kernel.TransportTCP:   {Security: tlsOnly, UDP: true},
 			kernel.TransportWS:    {Security: tlsOnly},
 			kernel.TransportGRPC:  {Security: tlsOnly},
 			kernel.TransportHTTP2: {Security: tlsOnly},

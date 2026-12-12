@@ -216,6 +216,15 @@ func TestCapabilitiesConsistency(t *testing.T) {
 				kn.Protocol, kn.Transport.Type, kn.Security.Type)
 		}
 	}
+	trojanTransports := caps.Protocols[kernel.ProtocolTrojan].Transports
+	if !trojanTransports[kernel.TransportTCP].UDP {
+		t.Error("Trojan raw TCP must report CI-proved UDP ASSOCIATE support")
+	}
+	for _, transport := range []kernel.TransportType{kernel.TransportWS, kernel.TransportGRPC, kernel.TransportHTTP2} {
+		if trojanTransports[transport].UDP {
+			t.Errorf("Trojan %s must not report unproved UDP support", transport)
+		}
+	}
 	// Kernel version string must be the pinned release.
 	if !strings.HasPrefix(caps.KernelVersion, "1.14") {
 		t.Fatalf("KernelVersion = %q", caps.KernelVersion)

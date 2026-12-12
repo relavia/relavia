@@ -95,3 +95,24 @@ go test ./selfdev/...
 ## 检查
 
 - `gofmt` 净；`go vet`（`-tags "with_quic with_utls with_wireguard with_gvisor"`）净；`go build ./...` 通过；`go test ./selfdev/...` 全过；`go test -run 'TestTrojanRig' ./selfdev/diffrig/` 全过（UDP 腿大声跳过）。
+
+## CI 复跑与 UDP 闭合（2026-12-12）
+
+### 最终结论
+
+- **最终全绿 run：[48990443350](https://github.com/relavia/relavia/actions/runs/48990443350)**，head `c5dadfa`，2026-12-12T15:16:58Z 创建、15:32:26Z 完成，结论 `success`。9/9 作业成功：core、app、spec、plugins、openvpn、openvpn3 loopback、openvpn3 Android、android、repro，无跳过作业。
+- core 作业的公开 annotation 直接留下了 Trojan 台架证据，不是靠作业变绿推定：`TestTrojanRigInteropUDP` 通过（0.14s），其中 `trojan-go` 子测试通过（0.06s）、`singbox-inbound` 子测试通过（0.02s）；两端均由自研与对照组各跑 512 B / 8192 B UDP 回环并逐字节核对。`TestTrojanRigPlane` 通过（3.25s），含平面 512 B UDP 回环，且日志明示 `udp=false plane dropped the datagram as specified`。`TestTrojanRigUDPServerSide` 通过（2.77s）。其余 `InteropTCP`、`Plaintext`、`Errors`、`ClientHello` 亦全部通过；没有 UDP loopback unavailable、plane UDP legs skipped 或 server A leg skipped。
+- 据此，本文上节第 1 项 UDP 回环腿**已闭合**：G2 的 UDP 结果层与 G4 的 `udp=false` 平面样本均在 CI 真跑通过。第 2 项能力自报已按实测范围回写：仅 Trojan raw TCP 标 `UDP: true`；ws/grpc/http 未做完整 UDP 回环，继续不标。G5/G6 仍不在本段；Shadowsocks G5 仍按用户裁定记未通过，Trojan 默认化仍未裁定。
+
+### 空包结论的 CI 修正
+
+本地记录曾把空包后关联关闭归因于沙箱禁 UDP。CI 证明这个归因不完整：trojan-go v0.10.6 仍把长度 0 数据报按 11 线上字节读取并计入统计，但不回显（自研读到 EOF），其后的正常包也不再计入；sing-box 入站则回显长度 0 数据报。准确口径是：**trojan-go 在成帧层读取/计数空包，但该关联随后结束且不回包；sing-box 回显空包。** 这是服务端行为差异的实测记录，不改自研判定口径凑一致。
+
+### 往返过程与根因
+
+1. **初始推送 `a01df29`，run 48985622529：失败。** core 成功，但原 workflow 没有安装 trojan-go，服务端 A 腿会跳过，且非 verbose 日志不能证明 UDP 腿真跑；openvpn3 Android 失败，android/repro 因依赖被跳过。故未把这次 core 绿当 UDP 闭合。
+2. **`f281bf3` / `6d729e0`，runs 48986454791 / 48986913321：失败。** CI 改为校验 SHA-256 后安装 trojan-go v0.10.6、verbose 跑自研台架，并把决定性结果写成公开 annotation。UDP 互通与平面腿已真跑通过；同时暴露台架的沙箱假设和 OpenVPN 3 环境漂移：runner 的 CMake 4.5.1 拒绝固定 vcpkg baseline 中 xxhash 的 pre-3.5 policy minimum。
+3. **`23e091b`，run 48987401588：失败。** OpenVPN 3 Android 固定 CMake 3.31.6 后成功，android/repro 也成功；core 却在普通 Test 步失败，当轮尚无失败 annotation，未臆测原因。
+4. **`f13fbfe`，run 48989630553：失败。** core Test 与台架失败上下文入 annotation 后，确切抓到台架问题：CI UDP 可用时，`TestTrojanRigUDPServerSide` 对照连接两个 16 线上字节包合计 **32**，旧断言按沙箱转发被禁、只计首包写死 **16**；空包连接为 11。引擎 UDP 互通、平面与 `udp=false` 当轮均已通过，故定性为台架环境假设，不是 Trojan 引擎缺陷。
+5. **`4331fbc`，run 48990087732：失败。** 台架改为先探测 UDP 环境（可用期望 32、被禁期望 16）、等待服务端关闭摘要、并关闭 SOCKS 控制连接促使摘要落盘；门禁标准未放宽。core 转而在既有偶发 `TestAuthFailureClassification` 失败：`kind = network, want handshake_failed`，子进程已退出且无管理状态。
+6. **`c5dadfa`，run 48990443350：全绿。** 自家代码测量定位为 OpenVPN 子进程输出竞速：原代码先 `cmd.Wait()` 再等输出泵，而 `Wait` 会关闭 Stdout/Stderr pipe，可丢掉快速退出进程最后的 `AUTH_FAILED` 行。改为先排空两条 pipe、再 `Wait` 回收；本地 auth-failure 与 sleeper 测试 `-count=50` 通过，CI 随后 9/9 成功。这是产品分类缺陷的根因修复，不是重试或放宽断言。
