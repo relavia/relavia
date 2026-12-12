@@ -54,6 +54,16 @@ def main() -> int:
             keep = contexts + keep
         title = "Trojan differential rig evidence"
         body = "\n".join(keep) or "No Trojan rig result lines found in log."
+    elif mode == "gotest":
+        if rc == 0:
+            return 0
+        contexts = []
+        for i, line in enumerate(lines):
+            if re.search(r"^--- FAIL", line.strip()) or "panic:" in line:
+                contexts.extend(x.strip() for x in lines[max(0, i - 18) : i + 1])
+                contexts.append("--")
+        title = "Go test failure"
+        body = "\n".join(contexts) or "\n".join(lines[-40:])
     elif mode == "tail":
         if rc == 0:
             return 0
