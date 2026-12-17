@@ -49,7 +49,11 @@ const echoToken = "relavia-loopback-echo"
 func startEchoServer(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "%s %s", echoToken, r.URL.Path)
+		// The marker is the custom-ProbeURL rule (option A,
+		// 2026-12-17): Trojan probes identity-check the
+		// response, so a controlled probe endpoint must carry
+		// it (or answer 204-empty).
+		fmt.Fprintf(w, "%s %s %s", echoToken, TrojanProbeIdentityMarker, r.URL.Path)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL // http://127.0.0.1:PORT

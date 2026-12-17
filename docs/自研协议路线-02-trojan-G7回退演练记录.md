@@ -146,7 +146,40 @@ go test -run TestTrojanG7InternalErrorNoBackendSwap -count=1 -v ./selfdev/
 3. **顺序**（§3.3）：Shadowsocks 至今未默认化，Trojan 排在其后，
    两协议共用一个 backend 策略字段、按协议粒度分别裁定，不捆绑
    一次切换。
-4. **回落站假阳性裁定**（§2 第 3 项）：auto 下错密码 + 回落站钉后
-   sing-box 测活假成功，修不修、怎么修，默认化前要定。
-5. **交付报告**（§4.7 / S3）：Trojan 切片交付报告引用各轮记录，
-   未出。
+4. **回落站假阳性裁定**（§2 第 3 项）：✅ 2026-12-17 用户裁定
+   选项 A 并已实施，见 §6。
+5. **交付报告**（§4.7 / S3）：✅ 已出（切片交付报告，`24cc1f8`
+   起，选项 A 结果已回写）。
+
+## 6. 选项 A 实施与重跑（2026-12-17）
+
+用户裁定 A：自家探针层加身份校验，真修。实施：身份谓词移入
+`core/singbox`（`TrojanProbeIdentityOK`：204 空体或身份标记），
+sing-box 适配器探针对全部 Trojan 节点套用（所有形态都经同一
+mixed 入口取回探针响应，传输无关），自研探针调用同一函数，
+两路不可能漂移；非 Trojan 协议口径不变。自定义 ProbeURL 无
+豁免：须答 204 空体或带标记，否则如实失败并在错误里写明。
+对照组定义自此为「sing-box + 自家探针校验」（规格 §3.2 已
+回写）；§2 第 3 项的假阳性是修复前事实，保留不改写。
+
+重跑（本机真跑）：
+
+- G7 `TestTrojanRigFallbackDrillG7` 全过，回落形这次真过
+  「仍失败」：钉后 sing-box 探针以身份校验判失败（断言到错误
+  含 identity check），不是 EOF 凑的失败。G7 四项至此全过
+  （本机；CI 独立复核待推送）。
+- 全形态 `TestTrojanRigProbeIdentityShapes`：raw（含自定义
+  204 与普通页）、fp 错密码+回落、ws/grpc/http/httpupgrade
+  各对真实入站证明标记成功、普通页以身份校验失败。证书钉扎
+  无真跑腿：钉扎字段确切语义仍未实测（规格 §6 第 9 条），不
+  猜钉；代码路径为同一探针，如实登记。
+- G4 `TestTrojanRigErrors`：回落一票否决两端两组均以身份校验
+  失败；一致率 8/8 = 100.00%（成对样本结果+Kind，探针接口
+  粒度；否决与自研单侧样本不进分母；更细失败时机两探针都不
+  暴露，不宣称）。
+- 回归：diffrig 全套 PASS（50.5s，含 SS G7、Trojan G1/G2/G6/
+  平面；UDP 回环腿本机沙箱跳过，待 CI）、singbox/selfdev/
+  trojan/shadowsocks 普通测试全过；core 全包仅 killswitch
+  netlink 沙箱禁令失败，与本次无关。普通回环测试的探针端点
+  已按自定义 ProbeURL 口径带标记（Trojan 两例曾因此红，正是
+  口径生效的证据）。

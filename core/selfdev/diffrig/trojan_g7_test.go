@@ -25,17 +25,14 @@ package diffrig
 // own pin trigger (the identity-checked handshake of spec
 // section 3.2) and its own fallback-site trap.
 //
-// Item 3 is drilled against both reference servers WITHOUT a
-// fallback site, which is the shape where "still fails after
-// the pin" is a true statement about both backends. The
-// fallback-site shape is drilled separately and honestly: the
-// self-developed probe fails (identity check), the node is
-// pinned, the next probe runs on sing-box - and sing-box's
-// probe reports success, because it has no identity check.
-// That is the control-group defect already recorded at G4
-// (spec section 4.6), not a G7 pass for that shape and not a
-// reason to teach the self-developed engine the same false
-// positive. The run record states both halves.
+// Item 3 is drilled against both reference servers without a
+// fallback site, and again with a real fallback site. The
+// fallback shape originally exposed the G4 control defect
+// (our sing-box probe had no identity check and reported the
+// fallback page as success); the user ruled option A on
+// 2026-12-17 - the identity check now lives in our own probe
+// layer for every Trojan shape - so the pinned probe must
+// still fail, via the identity check specifically.
 
 import (
 	"context"
@@ -219,15 +216,10 @@ func TestTrojanRigFallbackDrillG7(t *testing.T) {
 		}
 	})
 
-	t.Run("wrong-password-with-fallback-site-control-defect", func(t *testing.T) {
-		// Same drill, fallback site present. Backend and log
-		// discipline must hold identically; the sing-box
-		// probe result is the G4-recorded control defect
-		// (no identity check, the fallback page counts as
-		// success). Asserted as measured so a future control
-		// fix turns this test red and forces the record to be
-		// rewritten, instead of the defect silently changing
-		// shape.
+	t.Run("wrong-password-with-fallback-site-still-fails", func(t *testing.T) {
+		// Same drill, fallback site present: backend, log
+		// discipline and "still fails" must all hold, the
+		// failure coming from the identity check.
 		fbAddr := strings.TrimPrefix(startFallbackSite(t), "http://")
 		serverAddr := startSingboxTrojanServer(t, trojanBoxOpts{password: trojanTestPassword, certPath: certs.certPath, keyPath: certs.keyPath, sni: "localhost", fallback: fbAddr})
 		logs := &g7Logs{}
@@ -255,9 +247,12 @@ func TestTrojanRigFallbackDrillG7(t *testing.T) {
 			!strings.Contains(joined, "node pinned after selfdev failure") {
 			t.Fatalf("pinned routing record wrong:\n%s", joined)
 		}
-		if !res.OK {
-			t.Fatalf("sing-box probe failed against a fallback server - the G4 control defect (false positive) has changed shape; rewrite the G4/G7 records before adjusting this test")
+		if res.OK {
+			t.Fatal("pinned node reported success against a fallback server - the option-A identity check (2026-12-17) must reject the fallback page; fallback must not restore a wrong-password connection")
 		}
-		t.Logf("G7 wrong-password+fallback: backend/log correct, sing-box probe ok=true is the recorded G4 control defect, NOT a restored connection | %s", joined)
+		if !strings.Contains(res.Error.Error(), "identity check") {
+			t.Fatalf("pinned probe failed but not via the identity check: %v", res.Error)
+		}
+		t.Logf("G7 wrong-password+fallback: backend/log correct, pinned sing-box probe still failed via the identity check (err=%v) | %s", res.Error, joined)
 	})
 }

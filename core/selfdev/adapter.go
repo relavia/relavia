@@ -89,7 +89,9 @@ const (
 type Options struct {
 	// ProbeURL is fetched through the node by self-developed
 	// handshake tests, mirroring the sing-box probe shape.
-	// Empty means singbox.DefaultProbeURL.
+	// Empty means singbox.DefaultProbeURL. Trojan identity rule
+	// is the shared singbox.TrojanProbeIdentityOK, custom URLs
+	// included (204-empty or the identity marker).
 	ProbeURL string
 	// ProbeTimeout bounds a self-developed handshake test when
 	// the caller's context has no deadline. Zero means 20s.
@@ -772,18 +774,6 @@ func (a *Adapter) selfdevHandshake(ctx context.Context, n *specnode.Node) (*kern
 	return res, nil
 }
 
-// probeIdentityMarker is the identity string a controlled
-// probe endpoint must return in its response body for a Trojan
-// handshake test to count as successful (spec 02 section 3.2).
-// The default probe (generate_204) carries no body, so it is
-// identified instead by its 204 status with an empty body - a
-// fallback site answering 200 with an HTML page satisfies
-// neither, which is exactly the false-positive the identity
-// check exists to catch. A fallback site crafted to answer
-// 204-empty would still fake this check; that residual risk is
-// recorded in the S1 run record, not hidden.
-const probeIdentityMarker = "RELAVIA-TROJAN-PROBE"
-
 // trojanHandshake performs the probe with the self-developed
 // Trojan engine, with the response-identity check of spec 02
 // section 3.2: a plain HTTP response is not enough, because a
@@ -851,7 +841,7 @@ func (a *Adapter) trojanHandshake(ctx context.Context, n *specnode.Node) (*kerne
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	_ = resp.Body.Close()
-	if !trojanProbeIdentityOK(resp.StatusCode, body) {
+	if !singbox.TrojanProbeIdentityOK(resp.StatusCode, body) {
 		res.Error = kernel.NewError(kernel.KindHandshakeFailed, "selfdev.TestHandshake",
 			"probe response failed the identity check (not the expected probe endpoint answer)", nil)
 		return res, nil
@@ -859,17 +849,6 @@ func (a *Adapter) trojanHandshake(ctx context.Context, n *specnode.Node) (*kerne
 	res.OK = true
 	res.Latency = time.Since(start)
 	return res, nil
-}
-
-// trojanProbeIdentityOK is the identity predicate of spec 02
-// section 3.2, kept as a pure function so the differential rig
-// can test it directly: 204 with an empty body (the default
-// probe endpoint), or a body carrying the identity marker.
-func trojanProbeIdentityOK(status int, body []byte) bool {
-	if status == http.StatusNoContent && len(body) == 0 {
-		return true
-	}
-	return strings.Contains(string(body), probeIdentityMarker)
 }
 
 // asHandshakeError maps an engine failure onto the probe

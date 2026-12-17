@@ -227,9 +227,10 @@ type trojanBoxOpts struct {
 	certPath   string
 	keyPath    string
 	sni        string
-	alpn       []string // server-side ALPN, nil = unset
-	maxVersion string   // server-side TLS max version, "" = unset
-	fallback   string   // "host:port", "" = none
+	alpn       []string       // server-side ALPN, nil = unset
+	maxVersion string         // server-side TLS max version, "" = unset
+	fallback   string         // "host:port", "" = none
+	transport  map[string]any // v2ray transport block, nil = raw
 }
 
 // startSingboxTrojanServer launches a sing-box Trojan inbound.
@@ -261,6 +262,9 @@ func startSingboxTrojanServer(t *testing.T, o trojanBoxOpts) string {
 		var fport int
 		fmt.Sscanf(fportStr, "%d", &fport)
 		in["fallback"] = map[string]any{"server": fhost, "server_port": fport}
+	}
+	if o.transport != nil {
+		in["transport"] = o.transport
 	}
 	startBox(t, map[string]any{
 		"log":       map[string]any{"level": "error"},
@@ -1040,6 +1044,26 @@ func TestTrojanRigInteropUDP(t *testing.T) {
 // recorded control defect, spec section 4.6 G4), while the
 // self-developed handshake must fail its identity check.
 func TestTrojanRigErrors(t *testing.T) {
+	// G4 consistency tally (spec 4.6: >= 99.5%). Only paired
+	// samples where both groups ran the same probe enter the
+	// denominator; the fallback veto samples are excluded by
+	// spec, and selfdev-only samples (malformed UDP decoder,
+	// out-of-scope routing) have no control counterpart. What
+	// is compared is result + Kind at the TestHandshake
+	// interface: neither probe exposes a finer failure phase
+	// (TCP/TLS/first-byte), so no timing claim beyond "failed
+	// during the handshake probe" is made or counted.
+	type g4Sample struct {
+		name       string
+		consistent bool
+	}
+	var g4 []g4Sample
+	record := func(name string, self, ctrl *kernel.HandshakeResult) {
+		ok := self.OK == ctrl.OK && kernel.KindOf(self.Error) == kernel.KindOf(ctrl.Error)
+		g4 = append(g4, g4Sample{name, ok})
+		t.Logf("G4 sample %s: selfdev ok=%v kind=%s | control ok=%v kind=%s | consistent=%v",
+			name, self.OK, kernel.KindOf(self.Error), ctrl.OK, kernel.KindOf(ctrl.Error), ok)
+	}
 	certs := makeRigCerts(t)
 	probeURL := startMarkerProbe(t)
 	fallbackURL := startFallbackSite(t)
@@ -1077,10 +1101,13 @@ func TestTrojanRigErrors(t *testing.T) {
 				if self.OK {
 					t.Fatalf("selfdev handshake reported success with a wrong password against a fallback server - the identity check failed (G4 veto item)")
 				}
-				if !ctrl.OK {
-					t.Fatalf("control handshake failed with a wrong password against a fallback server - expected the documented false positive (control defect, spec section 4.6 G4)")
+				if ctrl.OK {
+					t.Fatalf("control handshake reported success with a wrong password against a fallback server - the option-A identity check in our own sing-box probe layer (2026-12-17) must catch the fallback page (G4 veto item, both groups)")
 				}
-				t.Logf("G4 veto sample (%s): selfdev failed (correct), control succeeded (recorded control defect: no identity check)", srv.name)
+				if !strings.Contains(ctrl.Error.Error(), "identity check") {
+					t.Fatalf("control failed but not via the identity check: %v", ctrl.Error)
+				}
+				t.Logf("G4 veto sample (%s): both groups failed via the identity check (control = sing-box + our probe check since 2026-12-17)", srv.name)
 			})
 		}
 	})
@@ -1101,6 +1128,7 @@ func TestTrojanRigErrors(t *testing.T) {
 				serverAddr := srv.start(t)
 				node := trojanSpecNode("rig-wrong", serverAddr, "wrong-password", nil)
 				self, ctrl := trojanProbe(t, node, probeURL)
+				record("wrong-password-no-fallback/"+srv.name, self, ctrl)
 				if self.OK || ctrl.OK {
 					t.Fatalf("wrong password without fallback: selfdev ok=%v control ok=%v, both must fail", self.OK, ctrl.OK)
 				}
@@ -1123,6 +1151,7 @@ func TestTrojanRigErrors(t *testing.T) {
 					n.Security.AllowInsecure = false
 				})
 				self, ctrl := trojanProbe(t, node, probeURL)
+				record("certificate-failures/"+tc.name, self, ctrl)
 				if self.OK || ctrl.OK {
 					t.Fatalf("%s cert with allowInsecure=false: selfdev ok=%v control ok=%v, both must fail TLS verification", tc.name, self.OK, ctrl.OK)
 				}
@@ -1136,6 +1165,7 @@ func TestTrojanRigErrors(t *testing.T) {
 			n.Security.AllowInsecure = false
 		})
 		self, ctrl := trojanProbe(t, node, probeURL)
+		record("self-signed-allowInsecure-false", self, ctrl)
 		if self.OK || ctrl.OK {
 			t.Fatalf("self-signed cert with allowInsecure=false: selfdev ok=%v control ok=%v, both must fail", self.OK, ctrl.OK)
 		}
@@ -1147,6 +1177,7 @@ func TestTrojanRigErrors(t *testing.T) {
 			n.Security.ALPN = []string{"h2"}
 		})
 		self, ctrl := trojanProbe(t, node, probeURL)
+		record("alpn-mismatch", self, ctrl)
 		if self.OK || ctrl.OK {
 			t.Fatalf("ALPN mismatch (client h2 vs server http/1.1): selfdev ok=%v control ok=%v, both must fail the TLS handshake", self.OK, ctrl.OK)
 		}
@@ -1156,6 +1187,7 @@ func TestTrojanRigErrors(t *testing.T) {
 		serverAddr := startSingboxTrojanServer(t, trojanBoxOpts{password: trojanTestPassword, certPath: certs.certPath, keyPath: certs.keyPath, sni: "localhost", maxVersion: "1.1"})
 		node := trojanSpecNode("rig-tls11", serverAddr, trojanTestPassword, nil)
 		self, ctrl := trojanProbe(t, node, probeURL)
+		record("tls11-only-server", self, ctrl)
 		if self.OK || ctrl.OK {
 			t.Fatalf("TLS 1.1-only server: selfdev ok=%v control ok=%v, both must fail (TLS floor is 1.2)", self.OK, ctrl.OK)
 		}
@@ -1190,6 +1222,7 @@ func TestTrojanRigErrors(t *testing.T) {
 		}()
 		node := trojanSpecNode("rig-trunc", ln.Addr().String(), trojanTestPassword, nil)
 		self, ctrl := trojanProbe(t, node, probeURL)
+		record("truncated-stream", self, ctrl)
 		if self.OK || ctrl.OK {
 			t.Fatalf("truncated stream: selfdev ok=%v control ok=%v, both must fail", self.OK, ctrl.OK)
 		}
@@ -1330,6 +1363,23 @@ func TestTrojanRigErrors(t *testing.T) {
 			t.Fatalf("security-missing node: expected a Go error from validation")
 		}
 	})
+
+	consistent := 0
+	for _, sm := range g4 {
+		if sm.consistent {
+			consistent++
+		} else {
+			t.Errorf("G4 inconsistent sample %s needs a root-cause ruling (spec 4.6)", sm.name)
+		}
+	}
+	if len(g4) == 0 {
+		t.Fatal("G4 tally is empty - paired samples were not recorded")
+	}
+	rate := float64(consistent) / float64(len(g4)) * 100
+	t.Logf("G4 consistency: %d/%d paired samples = %.2f%% (result+Kind at the probe interface; veto and selfdev-only samples excluded; gate >= 99.5%%)", consistent, len(g4), rate)
+	if rate < 99.5 {
+		t.Fatalf("G4 consistency %.2f%% below the 99.5%% gate", rate)
+	}
 }
 
 // --- spec section 6 items 5/6: ALPN / SNI defaults -----------------

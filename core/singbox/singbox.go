@@ -78,7 +78,10 @@ type Options struct {
 	ListenPort int
 	// ProbeURL is the URL TestHandshake fetches through the node
 	// to prove a real handshake plus data path. Default
-	// DefaultProbeURL.
+	// DefaultProbeURL. Trojan probes additionally identity-check
+	// the response (TrojanProbeIdentityOK): a custom target must
+	// answer 204-empty or carry TrojanProbeIdentityMarker, or
+	// every Trojan probe honestly fails - no custom-URL exemption.
 	ProbeURL string
 	// ProbeTimeout bounds a handshake test when the caller's
 	// context has no deadline. Zero means 20s. Expiry of this
