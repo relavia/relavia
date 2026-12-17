@@ -39,7 +39,7 @@ def main() -> int:
             elif re.search(r"^--- (PASS|FAIL|SKIP): TestTrojanRigInteropUDP/", stripped):
                 keep.append(stripped)
             elif re.search(
-                r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence)",
+                r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence|G6 (throughput|latency|tls-connect) median:)",
                 line,
             ):
                 keep.append(stripped)
