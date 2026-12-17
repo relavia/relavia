@@ -180,7 +180,12 @@ func TestTrojanRigPerfSentinelG6(t *testing.T) {
 		}
 	}
 	t.Logf("G6 latency loadavg before: %s", g6LoadAvg())
-	selfLat, ctrlLat := g6Interleaved(t, 7, latency(selfAddr), latency(ctrlAddr))
+	// 31 pairs, not 7: the first CI run (49977919568) gave a
+	// 7-sample median degradation of 57.0% (0.079 vs 0.050 ms)
+	// while the paired-ratio median was 1.026 - at tens of
+	// microseconds per RTT, 7 connection medians cannot carry a
+	// 10% line. More pairs, same gate and same statistic.
+	selfLat, ctrlLat := g6Interleaved(t, 31, latency(selfAddr), latency(ctrlAddr))
 	t.Logf("G6 latency raw median-RTT ms self=%v", g6Round3(selfLat))
 	t.Logf("G6 latency raw median-RTT ms control=%v", g6Round3(ctrlLat))
 	t.Logf("G6 latency median: self=%.3fms control=%.3fms degradation=%.1f%% (gate <=10%%), paired-ratio median=%.3f, loadavg after: %s",
