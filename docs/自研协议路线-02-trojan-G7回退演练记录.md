@@ -132,9 +132,14 @@ go test -run TestTrojanG7InternalErrorNoBackendSwap -count=1 -v ./selfdev/
 
 ## 5. 离默认化讨论还差什么（照规格，不在本段裁定）
 
-1. **推送与 CI 复核**：本地领先 origin/main 的提交（含本段）未推；
-   推送后 CI 日志是 G6 的独立环境复测（G6 记录明言数字不符以 CI
-   为准重判），G7 与 UDP 腿同批复跑。推送等用户批准。
+1. **推送与 CI 复核**：✅ 已闭合（2026-12-17，用户批准推送）。
+   决定性 run 49980448617（9547857）9/9 作业 success：
+   `TestTrojanRigFallbackDrillG7` PASS（20.69s，真跑非跳过），
+   UDP 腿 `TestTrojanRigInteropUDP`（trojan-go / singbox-inbound
+   双子项）、`TestTrojanRigPlane`、`TestTrojanRigUDPServerSide`
+   均 PASS 无跳过，空包裁决与 C-2 证据行与本机一致；G6 CI
+   数字见 G6 记录 §5。首推 run 49976022391 与 annotation 修复轮
+   49977919568 同为 9/9 success，G7 两轮均 PASS。
 2. **灰度周期**（§3.3）：默认化前置是 §4.6 全部门禁通过 + 至少
    一个 Beta 版本周期的 `singbox` 默认灰度无 P0/P1 事故；回退开关
    默认化后至少保留两个正式版本。灰度尚未开始计。
