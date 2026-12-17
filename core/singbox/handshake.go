@@ -99,18 +99,29 @@ func (a *Adapter) testHandshake(ctx context.Context, n *specnode.Node, nodeID st
 		_ = os.RemoveAll(dir)
 	}()
 
+	parentCtx := ctx
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		timeout := a.opts.ProbeTimeout
+		if timeout <= 0 {
+			timeout = defaultProbeTimeout
+		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultProbeTimeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 
 	start := time.Now()
 	status, err := fetchViaSOCKS5(ctx, net.JoinHostPort(a.opts.ListenHost, fmt.Sprint(port)), a.opts.ProbeURL)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
 		}
+		// Expiry of the internal probe bound lands here too:
+		// a node that hangs the probe (measured 2026-12-17,
+		// Trojan G7 drill: grpc/http transports to a dead
+		// server) is a failed handshake, not a Go context
+		// error - the interface contract reserves those for
+		// the caller's own cancellation.
 		res.Error = kernel.NewError(kernel.KindHandshakeFailed, "TestHandshake",
 			"probe through node failed", err)
 		return res, nil

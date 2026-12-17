@@ -147,6 +147,15 @@ type Adapter struct {
 	planeEverRan   bool
 	planeUpTotal   uint64 // folded totals of finished plane sessions
 	planeDownTotal uint64
+
+	// planeStartFault is a fault-injection seam for the G7
+	// fallback drill (spec 02 section 4.6): when set by a
+	// test in this package, startPlane fails with it exactly
+	// where a self-developed plane defect would surface, so
+	// the drill can prove a KindInternal start failure fails
+	// the whole start instead of secretly swapping to
+	// sing-box. Production never sets it.
+	planeStartFault error
 }
 
 // New builds the composite adapter over sb.
@@ -327,6 +336,9 @@ func (a *Adapter) startPlane(ctx context.Context, n *specnode.Node, nodeID strin
 	eval, err := compilePolicyEval(a.opts.Routing)
 	if err != nil {
 		return a.failPlaneStart(asKernelError(err))
+	}
+	if a.planeStartFault != nil {
+		return a.failPlaneStart(asKernelError(a.planeStartFault))
 	}
 	pl := newPlane(eng, n, eval, a.logf, a.opts.ListenHost, a.opts.ListenPort)
 	a.mu.Lock()

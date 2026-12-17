@@ -80,6 +80,12 @@ type Options struct {
 	// to prove a real handshake plus data path. Default
 	// DefaultProbeURL.
 	ProbeURL string
+	// ProbeTimeout bounds a handshake test when the caller's
+	// context has no deadline. Zero means 20s. Expiry of this
+	// internal bound is a failed handshake result, never a Go
+	// context error (that stays reserved for the caller's own
+	// cancellation).
+	ProbeTimeout time.Duration
 	// LogLevel is the sing-box log level ("trace".."panic").
 	// Default "warn".
 	LogLevel string
