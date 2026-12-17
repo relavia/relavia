@@ -148,7 +148,12 @@ func TestVerifyRejectsTamperedManifestFields(t *testing.T) {
 		"size zero":                    func(m *Manifest) { m.Artifacts[0].Size = 0 },
 	}
 	for name, mutate := range cases {
-		m := good // shallow copy; artifacts slice shared but we replace fields per-case on a fresh copy below
+		// Fresh zero value, not a shallow copy of good:
+		// json.Unmarshal reuses a non-nil slice's backing array,
+		// so starting from good would let one case's mutation
+		// (e.g. sig emptied, map order permitting) corrupt good
+		// itself and panic a later case on the empty signature.
+		var m Manifest
 		raw, _ := json.Marshal(good)
 		if err := json.Unmarshal(raw, &m); err != nil {
 			t.Fatal(err)
