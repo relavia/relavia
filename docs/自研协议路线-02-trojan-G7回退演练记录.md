@@ -167,7 +167,7 @@ mixed 入口取回探针响应，传输无关），自研探针调用同一函�
 - G7 `TestTrojanRigFallbackDrillG7` 全过，回落形这次真过
   「仍失败」：钉后 sing-box 探针以身份校验判失败（断言到错误
   含 identity check），不是 EOF 凑的失败。G7 四项至此全过
-  （本机；CI 独立复核待推送）。
+  （本机；CI 独立复核见本节末）。
 - 全形态 `TestTrojanRigProbeIdentityShapes`：raw（含自定义
   204 与普通页）、fp 错密码+回落、ws/grpc/http/httpupgrade
   各对真实入站证明标记成功、普通页以身份校验失败。证书钉扎
@@ -178,8 +178,22 @@ mixed 入口取回探针响应，传输无关），自研探针调用同一函�
   粒度；否决与自研单侧样本不进分母；更细失败时机两探针都不
   暴露，不宣称）。
 - 回归：diffrig 全套 PASS（50.5s，含 SS G7、Trojan G1/G2/G6/
-  平面；UDP 回环腿本机沙箱跳过，待 CI）、singbox/selfdev/
+  平面；UDP 回环腿本机沙箱跳过，CI 已真跑，见本节末）、
+  singbox/selfdev/
   trojan/shadowsocks 普通测试全过；core 全包仅 killswitch
   netlink 沙箱禁令失败，与本次无关。普通回环测试的探针端点
   已按自定义 ProbeURL 口径带标记（Trojan 两例曾因此红，正是
   口径生效的证据）。
+
+CI 独立复核（2026-12-17，用户批准推送）：run 49994534973
+（`389cf71`）9/9 作业 success，无红灯、中间无修复。
+`TestTrojanRigFallbackDrillG7` PASS（20.56s，真跑非跳过，
+回落形「仍失败」断言在内）、`TestTrojanRigProbeIdentityShapes`
+PASS（0.52s）、G4 `TestTrojanRigErrors` PASS（2.78s；一致率
+8/8 = 100.00% 的断言在测试内，同轮 trojan-go 腿真跑在场）。
+本机沙箱跳过的 UDP 回环腿在 CI 真跑：`TestTrojanRigInteropUDP`
+PASS（0.22s，trojan-go / singbox-inbound 双子项均 PASS，空包
+裁决一致）、`TestTrojanRigPlane` PASS（3.15s，含 udp=false
+丢包行）、`TestTrojanRigUDPServerSide` PASS（2.71s，C-2
+证据行在）。选项 A 这批待 CI 项至此闭合；证书钉扎形态仍无
+真跑腿（语义未实测），默认后端未动。

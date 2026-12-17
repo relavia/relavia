@@ -137,9 +137,14 @@ CI 现只有 Shadowsocks 六目标各 30s 短跑，Trojan 四目标无 CI
 缓存、每连接完整握手；UDP 不在哨兵内；真实网络长肥管道不在
 环回口径内。
 
-### G7 回退演练：四项过（本机，选项 A 后；CI 待推送）
+### G7 回退演练：四项过（本机 + CI，选项 A 后）
 
-本机真跑 + CI run 49980448617 复跑 PASS（20.69s，非跳过）：
+本机真跑 + 修复前 CI run 49980448617 复跑 PASS（20.69s，非跳过）；
+选项 A 这批 CI run 49994534973（`389cf71`，9/9 作业 success）
+复跑 `TestTrojanRigFallbackDrillG7` PASS（20.56s，非跳过）、
+`TestTrojanRigProbeIdentityShapes` PASS（0.52s）、
+`TestTrojanRigErrors` PASS（2.78s；一致率断言在测试内，8/8 =
+100.00%），UDP 腿见 §5：
 
 1. 传输出局：**过**。ws/grpc/http/httpupgrade 四形各两次决策点
    均 sing-box + 原因日志，从未触自研。
@@ -149,7 +154,8 @@ CI 现只有 Shadowsocks 六目标各 30s 短跑，Trojan 四目标无 CI
    sing-box 仍 `handshake_failed`）；**回落站形态后端/日志
    正确，但「仍失败」当时被 G4 对照组缺陷挡住（假 ok=true）。
    **选项 A 后重跑（2026-12-17）：钉后探针以身份校验判失败，
-   回落形真过**，G7 四项本机全过；CI 独立复核待推送。
+   回落形真过**，G7 四项本机全过，CI 独立复核已闭合
+   （run 49994534973）。
 4. 内部错误注入：**过**。Start 腿整体失败 KindInternal 如实
    上报、不偷换后端；测活腿真 KindInternal 不改道、也不钉
    节点。
@@ -198,7 +204,8 @@ CI 现只有 Shadowsocks 六目标各 30s 短跑，Trojan 四目标无 CI
 分别裁定、不捆绑。逐项现状：
 
 1. **门禁**：G1–G4 过（G4 选项 A 后重跑），G5 裁定通过，G6
-   过，G7 四项本机全过；选项 A 这批的 CI 独立复核待推送。
+   过，G7 四项全过；选项 A 这批的 CI 独立复核已闭合
+   （run 49994534973，9/9 作业 success）。
 2. **Beta 灰度周期：尚未开始计，且不能从 beta.4 计**。仓库事实：
    最新标签 v0.1.0-beta.4（`585ecc8`，2026-11-23）不含 Trojan
    自研（`a01df29`，2026-12-11 在其后）。怎么计，规格只定了
@@ -229,8 +236,15 @@ ProbeURL 无豁免（204 空体或标记）；对照组定义回写规格 §3.2
 为「sing-box + 自家探针校验」。真跑覆盖：raw 双服务端回落、
 fp 错密码回落、ws/grpc/http/httpupgrade 真实入站（标记成功/
 普通页身份失败）、auto 钉后回落、自定义 204；证书钉扎无真跑
-（语义未实测，同一路径）。G4 8/8=100.00%，G7 四项本机全过，
-diffrig 全套与普通测试回归过，UDP 回环腿待 CI。原三选项留档
+（语义未实测，同一路径）。G4 8/8=100.00%，G7 四项全过，
+diffrig 全套与普通测试回归过。CI 独立复核（2026-12-17，
+run 49994534973，`389cf71`，9/9 作业 success）：身份校验
+全形态、G4、G7 均 PASS 非跳过（用时见 §2 G7）；本机沙箱
+跳过的 UDP 回环腿在 CI 真跑——`TestTrojanRigInteropUDP`
+PASS（0.22s，trojan-go / singbox-inbound 双子项均 PASS，
+空包裁决与本机记录一致）、`TestTrojanRigPlane` PASS
+（3.15s，含 udp=false 丢包行）、`TestTrojanRigUDPServerSide`
+PASS（2.71s，C-2 证据行在）。原三选项留档
 如下：
 
 **A. 自家探针层给 Trojan 加身份校验（修产品面）**
