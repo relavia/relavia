@@ -29,7 +29,7 @@
 |---|---|
 | 角色 | 仅客户端出站（含 `TestHandshake` 的真实握手拨号路径） |
 | 协议代际 | **仅 VMessAEAD**：`alterId` = 0（缺省形态的处置见冲突 C-1 与 §6 第 4 条，S0 实测后定版）；请求头为 AEAD 认证形态（§2.2） |
-| 数据加密（`credential.cipher`） | `aes-128-gcm`、`chacha20-poly1305`、`auto`（按平台解析，§2.2）、`none`（标准分块、载荷明文——头部仍 AEAD 认证，见 §2.2 的安全标注） |
+| 数据加密（`credential.cipher`） | `aes-128-gcm`、`chacha20-poly1305`、`auto`（按平台解析，§2.2）、`none`（基本格式裸流、载荷明文——头部仍 AEAD 认证；S0 实测修正，原写「标准分块」有误，见 §2.2 与 §6 第 9 条） |
 | 承载 | **raw/tcp 直连**（模型 `transport.type` 为空、raw 或 tcp），外层安全层 `security.type` = none 或 tls 均纳入；TCP 流（Cmd=0x01）与 UDP 转发（Cmd=0x02）双路均为必备 |
 | 地址形态 | IPv4（T=0x01）、域名（T=0x02）、IPv6（T=0x03）三类目标地址（注意 VMess 的类型编号与 SOCKS5/Trojan 不同，见 §2.2） |
 | TLS 面（security=tls 时） | SNI、ALPN、证书链与主机名校验、`allowInsecure` 口径，与 02 号路线同口径 |
@@ -41,8 +41,8 @@
 | 项 | 处置 |
 |---|---|
 | 服务端（inbound）实现 | 不做。Relavia 产品形态是客户端；测试台用主流服务端实现作对端（§4.1），不自研服务端凑数 |
-| **legacy MD5 认证（`alterId` > 0）** | **v1 不做。** 依据（规范现状）：V2Fly 协议页明示 MD5 认证已弃用（「MD5 authentication is deprecated」），其头部无完整性保护；V2Fly 文档记载自 2022-01-01 起服务端默认关闭 MD5 认证兼容；解析层对 `aid` 非 0 已发 `legacy-parameter` 警示（Step 8 既有口径）。裁定：`alterId` 非 0 且非缺省的节点按 §3.3 固定走 sing-box 并留痕；`selfdev` 档下以 `KindUnsupported` 明示拒绝。不许为覆盖存量旧节点在自研里复活一条无完整性的认证路径 |
-| 数据加密 `zero` | v1 不做：`zero` 按规范强制基本格式（无分块、无加密的裸流），是与标准分块完全不同的数据面形态，且载荷零保护；该节点固定走 sing-box 并留痕。`none` 与 `zero` 不许混为一谈（§2.2） |
+| **legacy MD5 认证（`alterId` > 0）** | **v1 不做。** 依据（规范现状）：V2Fly 协议页明示 MD5 认证已弃用（「MD5 authentication is deprecated」），其头部无完整性保护；V2Fly 配置文档系记载自 2022-01-01 起服务端默认关闭 MD5 认证兼容（S0 案头注：协议页本身只有「MD5 authentication is deprecated」一句，该日期口径不在协议页）；解析层对 `aid` 非 0 已发 `legacy-parameter` 警示（Step 8 既有口径）。裁定：`alterId` 非 0 且非缺省的节点按 §3.3 固定走 sing-box 并留痕；`selfdev` 档下以 `KindUnsupported` 明示拒绝。不许为覆盖存量旧节点在自研里复活一条无完整性的认证路径 |
+| 数据加密 `zero` | v1 不做：`zero` 按规范强制基本格式（无分块、无加密的裸流），是与标准分块完全不同的数据面形态，且载荷零保护；该节点固定走 sing-box 并留痕。`none` 与 `zero` 不许混为一谈（§2.2）。**S0 实测注（§6 第 9 条）**：对照组并不拒绝 zero、也不发 Sec=0x06，而是静默按 none 形态上线（Sec=0x05、Opt=0x00、裸流）——出局回退后 zero 节点实际得到 none 行为，G7 演练断言按此登记；这不改变自研出局裁定 |
 | 数据加密 `aes-128-cfb` / `aes-128-ctr` 等 legacy 值 | 不在统一模型 cipher 枚举内，解析面不可达；运行面万一遇到枚举外值以 `KindUnsupported` 拒绝（对照组文档列有 legacy `aes-128-ctr`，但模型不建模，不构成自研缺口） |
 | WebSocket / gRPC / HTTP(h2) / httpupgrade 传输 | **v1 不做**（与 02 号路线同构的节奏裁定）：带这些 `transport.type` 的节点固定走 sing-box 并留痕，不许静默忽略传输字段按裸 TCP 直连。VMess 存量中 ws 占比可观，列为 v2 首要扩展面（§7 风险 3） |
 | TCP 伪装头（`transport.headerType` = http 等非空/非 none） | v1 不做：现行适配器把 raw + headerType=http 编译为 sing-box 的 http 传输（`core/singbox/compile.go` 的 buildTransport，自家代码事实）；自研 v1 对该形态出局回退 sing-box 并留痕 |
@@ -50,7 +50,7 @@
 | 证书指纹钉扎（`security.certificatePinSha256` 非空） | v1 不做，同 02 号路线：非空即出局回退 sing-box 并留痕，v2 再议 |
 | Mux 多路复用（Cmd=0x03 / Mux.Cool） | 不做：统一模型未建模 multiplex 字段，现行适配器编译路径亦不发 multiplex 配置（自家代码事实）；自研不发 Cmd=0x03，服务端回带的多路复用形态不在 v1 语义内 |
 | UDP packetaddr / xudp 包编码 | 不做：统一模型未建模 `packet_encoding`，订阅解析对其发「未建模、已忽略」警示（spec README 取舍 4、`core/parsers/subscription.go`，自家代码事实）；v1 UDP 只做 VMess 原生 Cmd=0x02 转发（§2.2、§6 第 6 条） |
-| 动态端口（响应头 Cmd=0x01 Dynamic Port 指令） | v1 不跟随：测试台服务端不启用 detour 配置；自研收到该指令时的处置（报错断开 / 解析后忽略）在 §6 第 7 条实测对照组行为后定版，定版前不许臆测 |
+| 动态端口（响应头 Cmd=0x01 Dynamic Port 指令） | v1 不跟随：**S0 实测定版（§6 第 7 条）——解析后忽略**（对照组收到合法动态端口指令后第二连接仍走主端口、不报错不断开；服务端 A/B 缺省配置均不回带该指令）。自研同口径：解析、忽略、不报错 |
 | VMess over QUIC / mKCP / xhttp 等传输 | 对照组能力矩阵本就不支持（`specSupportBase` VMess 行无此三项），节点在能力层已被拒绝，不构成回退问题，登记即可 |
 | TUN/路由/DNS/断网保护 | 平台层既有成果不在本文范围；接线复用已落地的转发层，自研 VMess 引擎只替换出站拨号，不得绕过或弱化既有路由与 kill switch 语义（§3.2） |
 
@@ -74,7 +74,7 @@
 **身份与认证（AEAD）**：
 
 - 用户 ID = 16 字节 UUID（原文原始字节，不是其字符串形态的字节）。由 UUID 派生 16 字节命令密钥：`CmdKey = MD5(UUID ‖ 'c48619fe-8f02-49e0-b9e9-edf763e17e21')`（字符串取其 ASCII 字节，协议页原文公式）；
-- AEAD 密钥派生函数 KDF（协议页原文）：以 `HMAC(SHA256, "VMess AEAD KDF")` 为起点，对路径分量逐级嵌套 HMAC，最后以主密钥为消息取 HMAC 输出。各级路径串的精确字节（如 `"AES Auth ID Encryption"`、`"VMess Header AEAD Key"` 等）以协议页原文为准，逐条复核列入 §6 第 12 条；
+- AEAD 密钥派生函数 KDF（协议页原文）：以 `HMAC(SHA256, "VMess AEAD KDF")` 为起点，对路径分量逐级嵌套 HMAC，最后以主密钥为消息取 HMAC 输出。全部路径串的精确字节已于 S0 案头复核并经测量解码器开封实流验证（§6 第 12 条），全量落字：根 `"VMess AEAD KDF"`；EAuID `"AES Auth ID Encryption"`；ALength 段 Key `"VMess Header AEAD Key_Length"`、Nonce `"VMess Header AEAD Nonce_Length"`（注意 `_Length` 后缀）；AHeader 段 Key `"VMess Header AEAD Key"`、Nonce `"VMess Header AEAD Nonce"`；响应长度段 Key `"AEAD Resp Header Len Key"`、Nonce `"AEAD Resp Header Len IV"`（是 Len IV 不是 Len Nonce）；响应内容段 Key `"AEAD Resp Header Key"`、Nonce `"AEAD Resp Header IV"`。响应两段的 Key 派生以响应 Key 为 KDF 主密钥、Nonce 派生以响应 IV 为主密钥，AD 均为空；
 - 请求在流上的布局：`EAuID(16 B) ‖ ALength(18 B) ‖ Nonce(8 B) ‖ AHeader(Y B) ‖ 数据部分`。其中：
   - **EAuID**（加密认证 ID）：明文 = 时间戳（8 B，Unix 秒，大端）‖ 随机 4 B ‖ CRC32（前 12 B 的 IEEE CRC32，4 B）；以 AES-128 分组密码加密，密钥 = `KDF(CmdKey, "AES Auth ID Encryption")[:16]`；
   - **ALength**：指令部分长度（2 B 大端明文）经 AES-128-GCM 封装（+16 B Tag = 18 B），密钥/Nonce 由 KDF 以 (EAuID, Nonce) 为路径分量派生，AD = EAuID（协议页原文公式，§6 第 12 条复核）；
@@ -93,31 +93,32 @@
 （字段顺序与宽度以协议页表格为准：余量 P 与加密方式 Sec 为同一字节的两个半字节，随机值长度即 P 字节、位于校验 F 之前。布局逐字节复核列入 §6 第 12 条。）
 
 - Ver = 1；请求 IV / 请求 Key 各 16 B 随机（数据部分的加密参数，客户端生成）；响应认证 V 为 1 B 随机，响应头必须回带同值（§3.2 测活口径与 §4.3 结构层的抓手）；
-- Opt 位（协议页）：S=0x01 标准格式数据流（缺省启用）、R=0x02 连接复用（已弃用）、M=0x04 元数据混淆（Shake 掩码，协议页称推荐启用）、P=0x08 全局填充（仅 M 启用时有效）、A=0x10 长度认证实验；保留位为 0。**自研 v1 发出的 Opt 取值不得凭协议页的「推荐/缺省」字样自行假定，须与对照组实测取值对齐或登记有意分歧（§6 第 1、2 条——这是本切片最大的行为未知数）**；
+- Opt 位（协议页）：S=0x01 标准格式数据流（缺省启用）、R=0x02 连接复用（已弃用）、M=0x04 元数据混淆（Shake 掩码，协议页称推荐启用）、P=0x08 全局填充（仅 M 启用时有效）、A=0x10 长度认证实验；保留位为 0。**S0 实测结论（2026-12-28，§6 第 1、2 条）**：对照组在自家适配器编译产物下，加密三 cipher（aes-128-gcm / chacha20-poly1305 / auto）恒发 **Opt=0x05（S+M 开）**，P、A 位在全部样本（四 cipher、64 KiB、1 MiB、UDP、zero、alterId=nil）中恒为 0——即 `global_padding` / `authenticated_length` 的有效缺省均为关；cipher=`none` 时 Opt=0x00（见下文 none 形态）。自研 v1 发出的 Opt 与此对齐：加密 cipher 发 0x05、P/A 不置位；
 - Sec（数据加密方式）：0x01 Legacy(AES-128-CFB)、0x03 AES-128-GCM、0x04 ChaCha20-Poly1305、0x05 None、0x06 Zero。v1 映射：`aes-128-gcm`→0x03、`chacha20-poly1305`→0x04、`none`→0x05；`auto` 的解析见下条；0x01 只随 legacy 认证出现、v1 不发；0x06 出局（§1.3）；
-- `auto` 的解析：V2Ray 官方配置文档口径为「AMD64/ARM64/S390x 用 aes-128-gcm，其余用 chacha20-poly1305」。自研暂按此口径定（本项目发布平台为前者，应解析为 aes-128-gcm），但**对照组在同平台的实际解析结果须黑盒实测确认**（§6 第 3 条），实测不符则以实测为准回写本文；
-- Cmd：0x01 = TCP、0x02 = UDP、0x03 = Mux（v1 不发 0x03，§1.3）；
+- `auto` 的解析：V2Ray 官方配置文档口径为「AMD64/ARM64/S390x 用 aes-128-gcm，其余用 chacha20-poly1305」。自研按此口径定。**S0 实测（2026-12-28，§6 第 3 条）**：对照组在 amd64 上 `cipher=auto` 实际发出 Sec=0x03（aes-128-gcm），与文档口径一致；arm64 无运行环境未测，登记待补；
+- 全局填充 P 的协议页约束（S0 案头补入，§6 第 12 条）：P 启用时数据加密必须是 AES-128-GCM 或 ChaCha20-Poly1305；对照组实测 P 恒关（见 Opt 条），自研 v1 不置 P，本约束只作接收侧知识登记；
+- Cmd：0x01 = TCP、0x02 = UDP、0x03 = Mux（v1 不发 0x03，§1.3；注：协议页指令段 Cmd 只列 0x01/0x02，0x03 的出处不在协议页，S0 案头已标注）；
 - Port 在地址**之前**（2 B 大端）——与 SOCKS5/Trojan 的「地址在前、端口在后」相反，是实现与向量最易错位处，向量须专门钉死；
 - 地址类型 T：0x01 IPv4（4 B）、0x02 域名（1 B 长度 + 域名）、0x03 IPv6（16 B）——编号与 SOCKS5/Trojan 不同（域名是 0x02 不是 0x03），同上须钉死；
 - 校验 F：指令部分 F 之前全部内容的 FNV1a 哈希（4 B 大端）。
 
 **数据部分（标准格式，Opt S 启用时）**：请求与响应同构地分块：`长度 L(2 B 大端) ‖ 数据包 ‖ 填充`。
 
-- L 上限 2^14（16384）；M 启用时 L 与 Shake 掩码逐字节异或（RequestMask = Shake(请求 IV)，响应方向用 ResponseMask = Shake(响应 IV)）；P 启用时每块尾随随机填充，长度由掩码流决定（模 64）；
-- 数据包按 Sec 加密：AES-128-GCM 时 IV = 计数（2 B，自 0 逐包递增）‖ 请求 IV 的后 10 B（协议页表述为 IV 的第 3 至 12 字节，逐字节复核列入 §6），密文 = 明文 + 16 B Tag；ChaCha20-Poly1305 时 Key = `MD5(请求 Key) ‖ MD5(MD5(请求 Key))`（32 B），IV 同法构造；None 时数据包为明文本身（无 Tag、无 FNV 前缀——带 FNV 前缀的是 legacy CFB 形态，v1 无关）；
+- L 上限 2^14（16384）为协议上限；**S0 实测（§6 第 8 条）**：对照组实际单块明文上限为 **15000 B**（64 KiB / 1 MiB 流逐块记录，最大恒为 15000），未掩码 L = 明文长 + 16 B Tag（P 关、无填充项），满块 L=15016；自研发送侧块上限取 15000 与对照组对齐，接收侧须容忍至协议上限；M 启用时 L 与 Shake 掩码逐字节异或（RequestMask = Shake(请求 IV)，响应方向用 ResponseMask = Shake(响应 IV)）；P 启用时每块尾随随机填充，长度由掩码流决定（模 64）；
+- 数据包按 Sec 加密：AES-128-GCM 时 IV = 计数（2 B，自 0 逐包递增）‖ 请求 IV 的第 3 至 12 字节（按 1 起始计，即 IV[2:12]，共 10 B；协议页原文 "bytes 3 to 12"，下标口径已由 S0 测量解码器开封对照组实流钉死为此读法，§6 第 12 条），密文 = 明文 + 16 B Tag；ChaCha20-Poly1305 时 Key = `MD5(请求 Key) ‖ MD5(MD5(请求 Key))`（32 B），IV 同法构造；None 时——**S0 实测修正（§6 第 9 条）**：cipher=`none` 的线上形态不是标准分块，而是 Opt=0x00 的**基本格式裸流**（指令头之后即原始载荷，无长度前缀、无分块、无结束空包；头部仍为 AEAD 认证形态），响应方向同形。自研的 none 组向量与样本必须按基本格式构造；
 - 结束标记：发送方以空包（L = 0，或仅含认证 Tag 的长度）表示发送结束——此语义与本地转发层的半关闭如何映射，列入 §6 第 8 条；
 - 每块明文上限与 L 的关系（L 计的是含 Tag 与填充的总长）按协议页公式在向量中钉死，不许实现时临场推导。
 
 **响应格式**：
 
 - 响应加密 Key/IV 由请求 Key/IV 派生：AEAD 模式下 Key = `SHA256(请求 Key)[:16]`、IV = `SHA256(请求 IV)[:16]`；
-- 响应头 = 长度段（2 B 明文 + 16 B Tag，AES-128-GCM，密钥/Nonce 由 KDF 以响应 Key/IV 与路径串 `"AEAD Resp Header Len Key"` 等派生，AD 为空）‖ 内容段（同法封装）；响应头明文 = 响应认证 V（须与请求中的同值）‖ Opt ‖ Cmd ‖ Cmd 长度 M ‖ Cmd 内容；
+- 响应头 = 长度段（2 B 明文 + 16 B Tag，AES-128-GCM，密钥/Nonce 由 KDF 以响应 Key/IV 与路径串 `"AEAD Resp Header Len Key"` 等派生，AD 为空）‖ 内容段（同法封装）；响应头明文 = 响应认证 V（须与请求中的同值）‖ Opt ‖ Cmd ‖ Cmd 长度 M ‖ Cmd 内容（注：响应 Opt 的 0x01 在协议页是「服务端可复用 TCP 连接（已弃用）」，与请求 Opt 的 S 位同值异义，S0 案头补入）；
 - 响应头 Cmd 目前只定义 0x01 = 动态端口指令（v1 处置见 §1.3 与 §6 第 7 条）；无指令时 M = 0；
 - 响应数据部分与请求同构（Sec 同值、响应 Key/IV、ResponseMask）。
 
-**UDP 形态（Cmd=0x02）**：VMess 的 UDP 不是独立 UDP 传输：客户端仍在流承载上发请求，Cmd=0x02 表示其后的数据部分承载 UDP 数据报。其连接模型（每数据报一条流 / 一条流多数据报）、数据报在分块中的切分与响应回程的切分语义，协议页未给独立小节明文——**不许凭其他协议的习惯臆测，列入 §6 第 6 条黑盒实测**（对照组与服务端 A 双向实测后回写本节）。模型 `udp = false` 时自研只提供 TCP，UDP 请求以 `KindUnsupported` 明示拒绝（与 01/02 号路线同口径）；对照组侧编译已按 `udp=false` 发 `network=tcp`（`core/singbox/compile.go`，自家代码事实），其线上效果一并在 §6 第 6 条确认。
+**UDP 形态（Cmd=0x02）**：VMess 的 UDP 不是独立 UDP 传输：客户端仍在流承载上发请求，Cmd=0x02 表示其后的数据部分承载 UDP 数据报。**S0 实测结论（2026-12-28，§6 第 6 条，客户端发射侧）**：对照组在一个 SOCKS UDP 关联内只建**一条** VMess 连接，指令头目标 = 首个数据报的目标；后续数据报（含异目标者）一律作为该连接上的后续分块发出、其 SOCKS 目标不再进入线上表示；切分**一报一块**、块明文与数据报原文逐字节相同（≤15000 B 的报；大报按 15000 B 块上限切分）；空数据报发出为 0 长分块。**回程切分语义未观测**：本轮实测环境（VM 沙箱 seccomp）拒绝 `sendto`，两服务端 UDP 出站写均被 EPERM 拒，真实回程在本环境无法完成——回程语义与往返单包上限列为待换环境复测项，不得据发射侧结论宣称 UDP 回程已证。另两处实测修正：① `udp=false` 对对照组 VMess **线上无效**——适配器 VMess 编译分支并不发 `network` 字段（原文此处曾误记为已发 `network=tcp`，那是 Shadowsocks 分支的行为，已更正），SOCKS UDP ASSOCIATE 被接受且 Cmd=0x02 连接照常生成；自研按 §2.2 前文口径以 `KindUnsupported` 明示拒绝，与对照组此行为构成**有意分歧**（自研更严，登记 G4 路径）。② 模型 `udp = false` 时自研只提供 TCP（不变）。
 
-**时间依赖（VMess 特有，Trojan/Shadowsocks 无此面）**：EAuID 内嵌客户端当前 Unix 秒时间戳，服务端按其本地时钟校验时间窗，时钟偏差过大即认证失败。窗口数值两家官方文档不一致（V2Fly 指南 90 秒 / Project X 文档 120 秒），协议页对 AEAD 形态未明文给出窗口数——客户端侧义务只有一条：**时间戳取本机当前 UTC 秒，不做任何偏移或缓存复用**；窗口实测列入 §6 第 5 条。失败呈现纪律见 §3.4。
+**时间依赖（VMess 特有，Trojan/Shadowsocks 无此面）**：EAuID 内嵌客户端当前 Unix 秒时间戳，服务端按其本地时钟校验时间窗，时钟偏差过大即认证失败。窗口数值两家官方文档不一致（V2Fly 指南 90 秒 / Project X 文档 120 秒），协议页对 AEAD 形态未明文给出窗口数。**S0 实测（2026-12-28，§6 第 5 条）：服务端 A（v2ray-core v5.53.0）与服务端 B（sing-box 入站）缺省窗口同为 ±120 秒**（±120 接受、±121 双向拒绝），Project X 口径成立、V2Fly 指南 90 秒与两实现不符。客户端侧义务不变：**时间戳取本机当前 UTC 秒，不做任何偏移或缓存复用**。失败呈现纪律见 §3.4。
 
 **TLS 面（security=tls 时）**：VMess 的 TLS 是外层承载安全，与 VMess 自身加密叠加（双层），口径与 02 号路线 §2.2 的 TLS 面相同：SNI 取 `security.serverName`、ALPN 按模型值、默认严格校验、`allowInsecure` 只消费其值、TLS 下限 1.2。对照组在 VMess+tls 形态下的 SNI/ALPN 缺省行为是否与 Trojan 行一致（同一编译路径，自家代码可见）仍须实测确认一遍（§6 第 10 条），不许以「同代码路径」代替实测结论。
 
@@ -144,7 +145,7 @@
 
 **与既有建模的冲突/出入（显式标注，逐条给处置）**：
 
-- **C-1 alterId 缺省（字段缺失）语义未定版**：模型 `alterId` 为可选指针，适配器编译「非空才发 `alter_id`」（自家代码事实），缺省时对照组取何值（其配置文档结构示例写 0，但缺省行为未在文档中明文承诺）未知。自研在 S0 实测前不预设「缺失 = 0」：§6 第 4 条以黑盒实测（缺省节点分别对 AEAD-only 与 legacy 服务端形态的互通结果）定版后回写本节。
+- **C-1 alterId 缺省（已于 S0 定版，2026-12-28）**：模型 `alterId` 为可选指针，适配器编译「非空才发 `alter_id`」。**黑盒实测（§6 第 4 条）**：缺省节点的抓包流可按 AEAD 公式完整开封、与 AEAD-only 服务端 A 互通成功——缺省 ≡ AEAD 形态。自研对 nil 的处置定版为**归一为 0**（与 alterId=0 同路）。旁证限制：v2ray-core 与 sing-box 入站现行版对 alterId>0 用户仍自动接受 AEAD，配不出 legacy-only 服务端，此旁证缺位不影响主结论（主结论由开封+互通双证）。
 - **C-2 能力自报的口径差**：`kernel.Capabilities()` 中 VMess 各传输行标的是 {AEAD, TLS} 安全集、仅 TCP 行标 UDP；`specSupportBase` 记 {none, tls}。两套口径一个说「协议内建 AEAD」、一个说「外层安全层」，指向同一事实的不同侧面。自研的能力自报不得多于实测已证者（01 号路线「多报即虚报」口径）：v1 落地时 VMess 自研行只许标 raw TCP（+ 其 UDP 在 CI 回环通过后），其余传输行继续由 sing-box 行承担。
 - **C-3 `none` 的安全呈现**：cipher=`none` 时载荷明文传输，仅剩头部 AEAD 认证与（若启用）外层 TLS 的保护。模型与解析层目前对 `none` 无专门警示（Step 8 警示集只覆盖 legacy alterId 等），这不是本切片要改的解析面，但自研不得让 `none` 节点在 UI/日志上与加密节点无区别呈现——实际后端留痕（§3.3）照常，`none` 的明文性质在交付报告中如实标注。是否给解析层补警示，另行裁定，不在本切片擅自扩大范围。
 - **C-4 非规范 UUID 形态**：Project X 文档允许「30 字节以内的任意字符串」经 UUIDv5 映射充当 VMess ID；统一模型 schema 要求标准 UUID 形态，分享链接解析对坏 UUID 是反例拒绝。裁定：自研只接受模型内的标准 UUID 字节；字符串映射形态不进模型、不构成缺口（与 Trojan 多密码未建模同一处置逻辑）。
@@ -159,7 +160,7 @@
 | ChaCha20-Poly1305（数据分块） | `golang.org/x/crypto/chacha20poly1305` | 与 01 号路线同一库 |
 | HMAC-SHA256 / SHA-256（KDF、响应 Key/IV 派生） | Go 标准库 `crypto/hmac`、`crypto/sha256` | KDF 的嵌套 HMAC 结构按协议页伪代码组装，不许自创简化 |
 | MD5（仅 CmdKey 派生与 ChaCha Key 派生） | Go 标准库 `crypto/md5` | 仅限规范指定公式内部，禁止他用（§0 红线 1） |
-| SHAKE128（Opt M/P 的掩码流） | `golang.org/x/crypto/sha3` | 模块图中是否已有该包由 S0 核对并登记 SBOM（§6 第 14 条）；x/crypto 已是既有依赖，不构成新增模块 |
+| SHAKE128（Opt M/P 的掩码流） | `golang.org/x/crypto/sha3` | **S0 已核（§6 第 14 条）：sha3 已在现行模块图内**（x/crypto v0.54.0 为 core 直接依赖、SBOM 在册，且现行依赖闭包已实际引入 sha3 包），自研 import 属同模块新包，零新增模块 |
 | CRC32-IEEE（EAuID 校验）/ FNV1a（指令段校验 F） | Go 标准库 `hash/crc32`、`hash/fnv` | 校验用途，非安全原语，按规范公式调用 |
 | TLS 客户端（security=tls 时） | Go 标准库 `crypto/tls` | 唯一允许的 TLS 实现；uTLS 不引入（fp 非空出局，§1.3） |
 | 随机数 | `crypto/rand` | EAuID 随机段与时间戳之外的全部随机量（Nonce、请求 IV/Key、响应 V、填充）唯一来源；时间戳取 `time` 包当前 UTC 秒 |
@@ -183,7 +184,7 @@
 本地 mixed 入站、Step 11 路由/DNS 策略镜像、Step 12 kill switch 挂点与本地转发层均为复合适配器的既有部件，**VMess 切片直接复用，不重建**。集成工作收敛为三件：
 
 - **出站段接入**：转发层按节点后端分发时，VMess v1 范围内节点走自研引擎的流拨号 + VMess 请求构造，其余整会话委托 sing-box；Step 11/12 语义逐项保持的对照清单沿用既有清单，只增补 VMess 出站段一行，未过则本切片不验收；
-- **握手面（TestHandshake）口径——VMess 无回落假阳性，但有自己的假阳性面**：VMess 服务端认证失败时通常直接断开或静默丢弃，没有 Trojan 式的回落站；但协议无握手响应头之外的成功信号，`TestHandshake` 的成功判定必须满足：① 经自研出站向探测目标发起请求并收到响应数据；② 响应头可被正确开封且**响应认证 V 与请求所发同值**——只验「TCP/TLS 连通」或「有任意字节回程」即判成功，与 Trojan 的假阳性同罪，列为 G4 一票否决项（§4.6）。对照组现行测活对 VMess 的成功判定口径（是否验响应头）在 §6 第 13 条核对，结论回写本节；
+- **握手面（TestHandshake）口径——VMess 无回落假阳性，但有自己的假阳性面**：VMess 服务端认证失败时通常直接断开或静默丢弃，没有 Trojan 式的回落站；但协议无握手响应头之外的成功信号，`TestHandshake` 的成功判定必须满足：① 经自研出站向探测目标发起请求并收到响应数据；② 响应头可被正确开封且**响应认证 V 与请求所发同值**——只验「TCP/TLS 连通」或「有任意字节回程」即判成功，与 Trojan 的假阳性同罪，列为 G4 一票否决项（§4.6）。**S0 已核（§6 第 13 条）**：对照组测活对 VMess 不做身份校验（任意格式良好的 HTTP 响应即成功，与 Trojan 修复前的口径相同，身份校验只覆盖 Trojan）；实测错 UUID 节点测活仍判失败——VMess 服务端对错 UUID 静默丢弃、无回落站，探针超时无响应（服务端 A 日志 `invalid user`）。即本形态暂无假阳性，但依据是「无响应」而非响应头校验；自研测活按本节 ①② 口径（须验响应 V）执行，不因此降格；
 - **TUN 形态**：与 02 号路线同口径——自研引擎只替换出站段；Trojan 切片交付报告 §3 已定版的生效范围（自研 plane 只在手动模式数据面 + 测活面生效，TUN 与系统代理一律 sing-box，Android libbox 会话同理）对 VMess 同样适用，登记即可，不重复验收。
 
 ### 3.3 切换、回退与默认化纪律
@@ -258,11 +259,11 @@ VMess 请求含多处随机量（时间戳、EAuID 随机段、Nonce、请求 IV
 每条样本标注期望分类与期望时机，作为 §4.3 第 4 层的判据。VMess 专项样本以星号标出：
 
 - **错 UUID***：服务端未注册该 UUID。期望：两组均握手失败，不许出现假阳性成功（§3.2）。
-- **时钟偏差组***：客户端时间戳偏移 ±（窗内临界 / 窗外）多档（窗口数值按 §6 第 5 条实测值钉入）：窗内须成功、窗外须失败且分类与错 UUID 同类（客户端不可区分）。
+- **时钟偏差组***：客户端时间戳偏移 ±（窗内临界 / 窗外）多档（**S0 实测窗口 ±120 秒，§6 第 5 条**）：±120 须成功、±121 起须失败且分类与错 UUID 同类（客户端不可区分）。
 - **头部篡改组**：EAuID / ALength / AHeader / 数据块 Tag 各篡改 1 比特（服务端→客户端方向构造响应侧同类样本：响应头长度段、响应头内容、响应数据块 Tag）——被测解码须报错断开，不许 panic、不许错位续读。
 - **截断流**：流在 EAuID 中途 / ALength 中途 / AHeader 中途 / 首个数据块中途被截断；响应方向同构四条。
 - **响应 V 不符**（台架伪造服务端）：响应头 V 与请求所发不一致 → 被测必须判失败（此条是 §3.2 校验口径的直接证据）。
-- **动态端口指令响应**（台架伪造服务端回带 Cmd=0x01 指令）：期望行为按 §6 第 7 条定版结论标注，定版前此样本只记录行为、不判通过/失败。
+- **动态端口指令响应**（台架伪造服务端回带 Cmd=0x01 指令）：期望行为已定版（§6 第 7 条）：自研解析后忽略（不跟随、不报错、不断开），与对照组实测一致。
 - TLS 证书校验失败组（security=tls 时）：自签 + `allowInsecure=false` → 失败；同证书 + `allowInsecure=true` → 成功（仅此一组允许）；过期、主机名不符、未知 CA 各一条均须失败。TLS 版本降级（仅 1.1）→ 失败。ALPN 无交集 → 失败。
 - 服务端中途断开（TCP 流中期、UDP 数据部分期各一）。
 - 出局节点样本：`alterId` 非 0 节点、cipher=`zero` 节点、ws/grpc/http/httpupgrade 节点、headerType=http 节点、fp 非空节点、钉扎非空节点、空/非法 UUID——在 `auto` 档下应走 sing-box 且日志原因正确；在 `selfdev` 档下以 `KindUnsupported`/`KindInvalidConfig` 明示失败（按 §3.4 分工）。
@@ -310,6 +311,7 @@ VMess 请求含多处随机量（时间戳、EAuID 随机段、Nonce、请求 IV
 
 ## 6. 实施前待核清单（S0，字节级/行为级，核完回写本文并勾除）
 
+> **S0 执行状态（2026-12-28，详见 `docs/自研协议路线-03-vmess-S0核对报告.md`）**：14 条中 **11 条已核实**（1、2、4、5、7、8、9、11、12、13、14），**3 条半核实**（3：amd64 已实测、arm64 无环境；6：客户端发射侧已实测、回程被实测环境 sendto 封锁；10：适配器侧已核、线上 ClientHello 腿未做），**0 条未动**。半核实三条的未完部分均已写明所需条件，不许据本清单宣称 S0 全勾除、更不许据此开写引擎代码。
 > 本清单是 VMess 切片的 S0 工作包。纪律：凡标注「黑盒实测」者，只许以对照组/服务端的**可观察行为**（互通结果、服务端侧明文记录、抓包长度与时序）定版，禁止读第三方实现源码，禁止由 sing-box 配置文档的字段表反推其线上行为；凡标注「案头复核」者，以规范原文与自家代码/文档为据。核对完成前不许写头部/分块编解码代码。
 
 1. **对照组发出的 Opt 位（S/M）**（黑盒实测）：对照组在自家适配器编译产物下（即不带任何额外 VMess 参数）发出的指令 Opt 字节中 S、M 位的实际取值，逐 cipher（aes-128-gcm / chacha20-poly1305 / auto / none）各测一组。方法：服务端 A 侧记录解密后的指令明文。自研取值与之对齐或登记有意分歧后回写 §2.2。
