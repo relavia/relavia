@@ -49,6 +49,17 @@ jobs:
           mkdir -p /tmp/trojan-go && unzip -q /tmp/trojan-go.zip -d /tmp/trojan-go
           chmod +x /tmp/trojan-go/trojan-go
           echo "RELAVIA_TROJANGO=/tmp/trojan-go/trojan-go" >> "$GITHUB_ENV"
+      - name: Install v2ray (VMess differential rig server A)
+        # Pinned to v5.53.0, the version locked by the VMess
+        # route S0 verification; the zip SHA2-256 matches the
+        # official .dgst recorded there. Test peer only: not
+        # linked into or distributed with the product.
+        run: |
+          curl -fsSL -o /tmp/v2ray.zip https://github.com/v2fly/v2ray-core/releases/download/v5.53.0/v2ray-linux-64.zip
+          echo "6bbb8aee65a57d0b12599b4b7c842b3ad0daca4436e661d94015c447cb31b4fa  /tmp/v2ray.zip" | sha256sum -c -
+          mkdir -p /tmp/v2ray && unzip -q /tmp/v2ray.zip -d /tmp/v2ray
+          chmod +x /tmp/v2ray/v2ray
+          echo "RELAVIA_V2RAY=/tmp/v2ray/v2ray" >> "$GITHUB_ENV"
       - name: Test selfdev differential rig (official build tags)
         working-directory: core
         run: |

@@ -19,6 +19,19 @@ func ssNode(method, password string) *specnode.Node {
 	}
 }
 
+func vmessNode(cipher string) *specnode.Node {
+	aid := 0
+	return &specnode.Node{
+		SchemaVersion: "1.0",
+		ID:            "n3",
+		Protocol:      "vmess",
+		Server:        "127.0.0.1",
+		Port:          10086,
+		UDP:           true,
+		VMess:         &specnode.CredVMess{UUID: "40732040-0000-4000-8000-000000000001", AlterId: &aid, Cipher: cipher},
+	}
+}
+
 func trojanNode(password string) *specnode.Node {
 	return &specnode.Node{
 		SchemaVersion: "1.0",
@@ -48,7 +61,63 @@ func TestSelfdevEligible(t *testing.T) {
 		}(), false, "plugin transport"},
 		{"multi psk", ssNode("2022-blake3-aes-256-gcm", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="), false, "multi-segment PSK"},
 		{"not shadowsocks", &specnode.Node{Protocol: "trojan"}, false, "missing trojan credentials"},
-		{"not a self-developed protocol", &specnode.Node{Protocol: "vmess"}, false, "not a self-developed protocol"},
+		{"not a self-developed protocol", &specnode.Node{Protocol: "vless"}, false, "not a self-developed protocol"},
+		{"vmess missing creds", &specnode.Node{Protocol: "vmess"}, false, "missing vmess credentials"},
+		{"vmess eligible", vmessNode(""), true, ""},
+		{"vmess eligible alterId nil", func() *specnode.Node {
+			n := vmessNode("")
+			n.VMess.AlterId = nil
+			return n
+		}(), true, ""},
+		{"vmess legacy alterId out", func() *specnode.Node {
+			n := vmessNode("")
+			aid := 64
+			n.VMess.AlterId = &aid
+			return n
+		}(), false, "legacy alterId"},
+		{"vmess zero out", vmessNode("zero"), false, "cipher zero"},
+		{"vmess none eligible", vmessNode("none"), true, ""},
+		{"vmess bad cipher out", vmessNode("aes-128-cfb"), false, "cipher outside"},
+		{"vmess bad uuid out", func() *specnode.Node {
+			n := vmessNode("")
+			n.VMess.UUID = "not-a-uuid"
+			return n
+		}(), false, "not a standard UUID"},
+		{"vmess ws out", func() *specnode.Node {
+			n := vmessNode("")
+			n.Transport = &specnode.Transport{Type: "ws", Path: "/ws"}
+			return n
+		}(), false, "out of scope"},
+		{"vmess tls eligible", func() *specnode.Node {
+			n := vmessNode("")
+			n.Security = &specnode.Security{Type: "tls", ServerName: "example.com"}
+			return n
+		}(), true, ""},
+		{"vmess fp out", func() *specnode.Node {
+			n := vmessNode("")
+			n.Security = &specnode.Security{Type: "tls", Fingerprint: "chrome"}
+			return n
+		}(), false, "uTLS fingerprint"},
+		{"vmess pin out", func() *specnode.Node {
+			n := vmessNode("")
+			n.Security = &specnode.Security{Type: "tls", CertificatePinSHA256: "abc"}
+			return n
+		}(), false, "certificate pinning"},
+		{"vmess reality out", func() *specnode.Node {
+			n := vmessNode("")
+			n.Security = &specnode.Security{Type: "reality"}
+			return n
+		}(), false, "security type"},
+		{"vmess http header out", func() *specnode.Node {
+			n := vmessNode("")
+			n.Transport = &specnode.Transport{Type: "tcp", HeaderType: "http"}
+			return n
+		}(), false, "header camouflage"},
+		{"vmess raw with transport fields", func() *specnode.Node {
+			n := vmessNode("")
+			n.Transport = &specnode.Transport{Type: "tcp", Path: "/x"}
+			return n
+		}(), false, "transport fields"},
 		{"missing creds", &specnode.Node{Protocol: "shadowsocks"}, false, "missing"},
 		{"trojan eligible", trojanNode("pw"), true, ""},
 		{"trojan ws out", func() *specnode.Node {

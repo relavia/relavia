@@ -74,7 +74,7 @@
 **身份与认证（AEAD）**：
 
 - 用户 ID = 16 字节 UUID（原文原始字节，不是其字符串形态的字节）。由 UUID 派生 16 字节命令密钥：`CmdKey = MD5(UUID ‖ 'c48619fe-8f02-49e0-b9e9-edf763e17e21')`（字符串取其 ASCII 字节，协议页原文公式）；
-- AEAD 密钥派生函数 KDF（协议页原文）：以 `HMAC(SHA256, "VMess AEAD KDF")` 为起点，对路径分量逐级嵌套 HMAC，最后以主密钥为消息取 HMAC 输出。全部路径串的精确字节已于 S0 案头复核并经测量解码器开封实流验证（§6 第 12 条），全量落字：根 `"VMess AEAD KDF"`；EAuID `"AES Auth ID Encryption"`；ALength 段 Key `"VMess Header AEAD Key_Length"`、Nonce `"VMess Header AEAD Nonce_Length"`（注意 `_Length` 后缀）；AHeader 段 Key `"VMess Header AEAD Key"`、Nonce `"VMess Header AEAD Nonce"`；响应长度段 Key `"AEAD Resp Header Len Key"`、Nonce `"AEAD Resp Header Len IV"`（是 Len IV 不是 Len Nonce）；响应内容段 Key `"AEAD Resp Header Key"`、Nonce `"AEAD Resp Header IV"`。响应两段的 Key 派生以响应 Key 为 KDF 主密钥、Nonce 派生以响应 IV 为主密钥，AD 均为空；
+- AEAD 密钥派生函数 KDF（协议页原文）：以 `HMAC(SHA256, "VMess AEAD KDF")` 为起点，对路径分量逐级嵌套 HMAC，最后以主密钥为消息取 HMAC 输出。**S1 实测钉死（2026-12-28，实现级语义，S0 §12 的文字描述不足以复现）**：此处「嵌套」的确切含义是**每一级的 HMAC 以前一级的 HMAC 本身为其哈希函数**（RFC 2104 构造中 inner/outer 两次调用的都是前一级 HMAC 的一次性摘要函数，块长 64，超长密钥先以前一级 HMAC 摘要），第 0 级为以 `"VMess AEAD KDF"` 为密钥的标准 HMAC-SHA256，主密钥是最后一级的消息。若按「摘要接力」（每级以前级输出为密钥、路径分量为消息，末级以主密钥为消息）实现，生成的 EAuID 会被真实服务端以 `invalid user` 拒绝——该读法已被黑盒实测否决；按嵌套语义实现的解码器可完整开封对照组与 v2ray-core 的真实抓包流（EAuID CRC、ALength/AHeader GCM、指令 FNV、数据分块载荷逐项验证），且发生器请求被服务端 A/B 双双接受。证据与过程见一期差分跑批记录。全部路径串的精确字节已于 S0 案头复核并经测量解码器开封实流验证（§6 第 12 条），全量落字：根 `"VMess AEAD KDF"`；EAuID `"AES Auth ID Encryption"`；ALength 段 Key `"VMess Header AEAD Key_Length"`、Nonce `"VMess Header AEAD Nonce_Length"`（注意 `_Length` 后缀）；AHeader 段 Key `"VMess Header AEAD Key"`、Nonce `"VMess Header AEAD Nonce"`；响应长度段 Key `"AEAD Resp Header Len Key"`、Nonce `"AEAD Resp Header Len IV"`（是 Len IV 不是 Len Nonce）；响应内容段 Key `"AEAD Resp Header Key"`、Nonce `"AEAD Resp Header IV"`。响应两段的 Key 派生以响应 Key 为 KDF 主密钥、Nonce 派生以响应 IV 为主密钥，AD 均为空；
 - 请求在流上的布局：`EAuID(16 B) ‖ ALength(18 B) ‖ Nonce(8 B) ‖ AHeader(Y B) ‖ 数据部分`。其中：
   - **EAuID**（加密认证 ID）：明文 = 时间戳（8 B，Unix 秒，大端）‖ 随机 4 B ‖ CRC32（前 12 B 的 IEEE CRC32，4 B）；以 AES-128 分组密码加密，密钥 = `KDF(CmdKey, "AES Auth ID Encryption")[:16]`；
   - **ALength**：指令部分长度（2 B 大端明文）经 AES-128-GCM 封装（+16 B Tag = 18 B），密钥/Nonce 由 KDF 以 (EAuID, Nonce) 为路径分量派生，AD = EAuID（协议页原文公式，§6 第 12 条复核）；
@@ -112,7 +112,7 @@
 **响应格式**：
 
 - 响应加密 Key/IV 由请求 Key/IV 派生：AEAD 模式下 Key = `SHA256(请求 Key)[:16]`、IV = `SHA256(请求 IV)[:16]`；
-- 响应头 = 长度段（2 B 明文 + 16 B Tag，AES-128-GCM，密钥/Nonce 由 KDF 以响应 Key/IV 与路径串 `"AEAD Resp Header Len Key"` 等派生，AD 为空）‖ 内容段（同法封装）；响应头明文 = 响应认证 V（须与请求中的同值）‖ Opt ‖ Cmd ‖ Cmd 长度 M ‖ Cmd 内容（注：响应 Opt 的 0x01 在协议页是「服务端可复用 TCP 连接（已弃用）」，与请求 Opt 的 S 位同值异义，S0 案头补入）；
+- 响应头 = 长度段（2 B 明文 + 16 B Tag，AES-128-GCM，密钥/Nonce 由 KDF 以响应 Key/IV 与路径串 `"AEAD Resp Header Len Key"` 等派生，AD 为空）‖ 内容段（同法封装）；**S1 实测钉死（2026-12-28）**：长度段的 2 B 值是内容段的**明文长度**（线上密文段为该值 + 16 B Tag）——对 v2ray-core v5.53.0 实测：4 B 内容明文对应长度值 4（非 20）；响应头明文 = 响应认证 V（须与请求中的同值）‖ Opt ‖ Cmd ‖ Cmd 长度 M ‖ Cmd 内容（注：响应 Opt 的 0x01 在协议页是「服务端可复用 TCP 连接（已弃用）」，与请求 Opt 的 S 位同值异义，S0 案头补入）；
 - 响应头 Cmd 目前只定义 0x01 = 动态端口指令（v1 处置见 §1.3 与 §6 第 7 条）；无指令时 M = 0；
 - 响应数据部分与请求同构（Sec 同值、响应 Key/IV、ResponseMask）。
 

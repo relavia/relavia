@@ -7,6 +7,7 @@ import (
 
 	"openproxy/core/selfdev/shadowsocks"
 	"openproxy/core/selfdev/trojan"
+	"openproxy/core/selfdev/vmess"
 )
 
 // packetConn is the packet-session shape every self-developed
@@ -53,5 +54,17 @@ func (e trojanEngine) DialTCP(ctx context.Context, serverAddr string, target sha
 }
 
 func (e trojanEngine) DialUDP(ctx context.Context, serverAddr string) (packetConn, error) {
+	return e.c.DialUDP(ctx, serverAddr)
+}
+
+// vmessEngine adapts the VMess client to engineClient, for
+// the same return-type reason as ssEngine.
+type vmessEngine struct{ c *vmess.Client }
+
+func (e vmessEngine) DialTCP(ctx context.Context, serverAddr string, target shadowsocks.Addr) (net.Conn, error) {
+	return e.c.DialTCP(ctx, serverAddr, target)
+}
+
+func (e vmessEngine) DialUDP(ctx context.Context, serverAddr string) (packetConn, error) {
 	return e.c.DialUDP(ctx, serverAddr)
 }

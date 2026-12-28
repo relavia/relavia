@@ -38,6 +38,8 @@ def main() -> int:
                 keep.append(stripped)
             elif re.search(r"^--- (PASS|FAIL|SKIP): TestTrojanRigInteropUDP/", stripped):
                 keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestVMessRig\w+ \(", stripped):
+                keep.append(stripped)
             elif re.search(
                 r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence|G6 (throughput|latency|tls-connect) median:|G6 latency raw)",
                 line,
@@ -52,7 +54,7 @@ def main() -> int:
                     contexts.extend(x.strip() for x in lines[max(0, i - 18) : i + 1])
                     contexts.append("--")
             keep = contexts + keep
-        title = "Trojan differential rig evidence"
+        title = "Selfdev differential rig evidence (Trojan + VMess)"
         body = "\n".join(keep) or "No Trojan rig result lines found in log."
     elif mode == "gotest":
         if rc == 0:
