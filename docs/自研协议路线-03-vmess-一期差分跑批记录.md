@@ -43,7 +43,7 @@ S1 先向量阶段即撞上定版级分歧，如实记录过程与裁决证据�
 | G3 向量 | 30 条向量引擎侧核对 + Python 双源 52 期望（§2） | ✅ 全过 |
 | G4 错误样本 | 错 UUID 对 A/B 均静默丢弃（读失败、无响应）；时钟 +119 s 接受、+121 s / −121 s 拒绝（对 A，引擎注入时钟）；响应首字节篡改被引擎拒绝；适配器测活好 UUID OK / 错 UUID 不 OK | ✅ 全过 |
 | UDP 发射侧 | Cmd 0x02 单连接、指令目标 = 首报目标、一报一块 + 结束块，抓包解码核对（S0 第 6 条发射侧模型） | ✅ 全过 |
-| UDP 往返 | 本机沙箱 `sendto` EPERM（`udpEchoServer` 自探针失败），用例响亮 skip | ⏸ 待 CI（§5） |
+| UDP 往返 | 本机沙箱 `sendto` EPERM（`udpEchoServer` 自探针失败），用例响亮 skip；CI run [52236157913](https://github.com/relavia/relavia/actions/runs/52236157913)（提交 d00b076）core 作业日志中 `TestVMessRigUDPRoundtrip` 真跑 PASS（0.06s，非 SKIP），对 A/B 双服务端 512 B 回声逐字节一致、来源地址 = 会话目标 | ✅ 全过（CI） |
 | Plane 集成 | 复合适配器 selfdev 档 StartNode（VMess 节点）→ mixed 入站 SOCKS5 TCP 回声 8192 B | ✅ 全过 |
 
 全仓回归：`go vet ./...` 干净；`go test ./...`（无标签）除 killswitch 一条 netlink 环境失败外全过（见 §6）；diffrig 全套件（含 SS/Trojan 既有台架）在二进制缺失腿 skip 下连续三轮全绿（首轮曾出现一次未复现的 FAIL，见 §6）。
@@ -53,7 +53,7 @@ S1 先向量阶段即撞上定版级分歧，如实记录过程与裁决证据�
 | 条 | 状态 |
 |---|---|
 | ③ auto 的 arm64 解析 | **仍挂账**：本机与 CI 均为 amd64，无 arm64 运行环境；引擎按官方文档口径实现（arm64→AES-GCM），待 arm64 环境复测，不宣称已证 |
-| ⑥ UDP 回程 | **待 CI**：往返用例 `TestVMessRigUDPRoundtrip` 已就位（对 A/B 双服务端），本机沙箱挡 `sendto` 时响亮 skip、CI 无此限时实跑；发射侧本段已本地实测全过。32768 B 大报截断现象同待 CI 复核 |
+| ⑥ UDP 回程 | **CI 已关闭（2026-12-28）**：往返用例 `TestVMessRigUDPRoundtrip` 在 CI run [52236157913](https://github.com/relavia/relavia/actions/runs/52236157913) 真跑 PASS（非 SKIP），对 A/B 双服务端完成 512 B UDP 回声往返、逐字节一致、回程来源地址呈现为会话目标；发射侧本段已本地实测全过。残余：32768 B 大报的往返未被该用例覆盖（用例为 512 B），其发射侧未定性截断现象仍未定性，留后续复核，不挡本条回程关闭 |
 | ⑩ TLS ClientHello 腿 | **本地已补**：功能腿对服务端 A（TLS 入站）回声全过；ClientHello 腿以台架 TLS 录制端实测自研引擎缺省——IP 宿主不发 SNI、无 ALPN 扩展；显式 SNI/ALPN 原样发出；域名宿主缺省 SNI = 域名（与 Trojan 切片在同一 stdlib 上的实测一致）。本条自此关闭 |
 
 ## 6. 环境与诚实注记
@@ -65,7 +65,7 @@ S1 先向量阶段即撞上定版级分歧，如实记录过程与裁决证据�
 ## 7. 未做 / 待后续（不属本段宣称）
 
 - G5 模糊、G6 性能、G7 回退演练（VMess 专项）：未跑，按 Trojan 切片的后续节奏另行立项；默认化（auto 成为默认）更在其后，且排在 Shadowsocks/Trojan 默认化之后（规格 §3.3）。
-- CI 待办（已随本提交落码，未推送未验证）：`ci.yml` 新增 v2ray v5.53.0 安装步（官方 zip SHA2-256 `6bbb8aee…b4fa`，与 S0 登记一致）并导出 `RELAVIA_V2RAY`；`scripts/ci-annotation.py` 的 diffrig 注记新增 VMess 裁决行拾取。CI 首跑须核：服务端 A 全腿、UDP 往返腿（⑥）、TLS 腿在 runner 上的实际结果。
+- CI 首跑已完成（2026-12-28，run [52236157913](https://github.com/relavia/relavia/actions/runs/52236157913)，提交 d00b076）：9/9 作业全 success。v2ray v5.53.0 安装步成功，日志中 `sha256sum -c` 输出 `/tmp/v2ray.zip: OK`（SHA2-256 `6bbb8aee…b4fa`，与 S0 登记一致）；core 作业日志中 VMess 全腿真跑 PASS（G1 对 A/B、G2、G4、TLS、UDP 发射、UDP 往返、Plane），SS/Trojan 既有台架无回归（core 作业 success、日志无 FAIL）。⑥ UDP 回程据此关闭（§5）；③ arm64 仍挂账不变。
 - TUN / 系统代理形态下 VMess 仍走 sing-box（规格 §3.2 既定），本段未改。
 - 真机实网证据：无（与 Trojan 切片同一缺口等级）。
 
