@@ -293,156 +293,208 @@ func readUDPFrame(t *testing.T, conn net.Conn) []byte {
 
 // --- S0 item 1: UDP round trip ----------------------------------------
 
-// TestVLESSS0UDPRoundtrip closes S0 item 1's open tail: full
-// native Cmd=0x02 round trips against servers A and B —
+// recordingUDPEcho is this rig's own UDP echo target: like
+// the shared udpEchoServer, but it logs every datagram it
+// receives, so the CI log shows whether a server's forward
+// path actually delivered the packet (the shared helper's
+// silent echo cannot distinguish a forward-path break from a
+// return-path break). It performs the same availability
+// probe: in an environment where plain UDP loopback does not
+// work it reports not-ok and the legs skip to CI.
+func recordingUDPEcho(t *testing.T) (string, bool) {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Logf("vless-s0: UDP echo listen failed (%v) - legs skip here and run in CI", err)
+		return "", false
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 64*1024)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			t.Logf("echo target: received %d bytes from %s", n, addr)
+			_, _ = pc.WriteTo(buf[:n], addr)
+		}
+	}()
+	addr := pc.LocalAddr().String()
+	probe, err := net.Dial("udp", addr)
+	if err != nil {
+		return "", false
+	}
+	defer probe.Close()
+	_ = probe.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := probe.Write([]byte("vless-s0-udp-probe")); err != nil {
+		t.Logf("vless-s0: UDP probe write failed (%v) - legs skip here and run in CI", err)
+		return "", false
+	}
+	buf := make([]byte, 64)
+	if _, err := probe.Read(buf); err != nil {
+		t.Logf("vless-s0: UDP probe read failed (%v) - legs skip here and run in CI", err)
+		return "", false
+	}
+	return addr, true
+}
+
+// TestVLESSS0UDPRoundtripA and TestVLESSS0UDPRoundtripB close
+// S0 item 1's open tail against server A (Xray) and server B
+// (sing-box) respectively: full native Cmd=0x02 round trips —
 // return framing, per-packet source presentation (none: the
 // session target is the only source identity), empty
-// datagram behaviour, and the single-packet size range.
-func TestVLESSS0UDPRoundtrip(t *testing.T) {
-	echoAddr, ok := udpEchoServer(t)
+// datagram behaviour, and the single-packet size range. They
+// are separate top-level tests (not subtests) so a focused CI
+// run can carry one server's evidence on its own.
+func TestVLESSS0UDPRoundtripA(t *testing.T) {
+	echoAddr, ok := recordingUDPEcho(t)
 	if !ok {
 		t.Skip("UDP loopback unavailable in this environment - item 1 return leg runs in CI")
 	}
-	echoTarget := parseAddr(t, echoAddr)
-	for _, srv := range []struct {
-		name  string
-		start func(t *testing.T) string
-	}{
-		{"server A (xray)", func(t *testing.T) string { return startXrayVLESS(t, "127.0.0.1") }},
-		{"server B (sing-box)", func(t *testing.T) string { return startVLESSServerB(t, "127.0.0.1") }},
-	} {
-		t.Run(srv.name, func(t *testing.T) {
-			serverAddr := srv.start(t)
-			// Every read gets its own short deadline, refreshed
-			// per operation: a stall anywhere is a bounded,
-			// attributable event in the log, never a silent
-			// 30-second hole.
-			conn := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
+	vlessS0RoundtripBody(t, "server A (xray)", startXrayVLESS(t, "127.0.0.1"), parseAddr(t, echoAddr))
+}
 
-			// Asserted size ladder: every datagram must come
-			// back byte-identical as exactly one frame. The
-			// first frame is written before the response
-			// header is read: per S0 item 4 the server sends
-			// the response header merged with its first data
-			// write, so reading it first could wait forever.
-			// The ladder range is what both servers are
-			// asserted to round-trip; the boundary sizes
-			// above it are measured by the probes below,
-			// because the two servers' ceilings differ and
-			// item 1 asks what each ceiling is.
-			for i, size := range []int{1, 512, 8192} {
-				payload := pattern(size, byte(0xB0+size%13))
-				writeUDPFrame(t, conn, payload)
-				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-				if i == 0 {
-					readVLESSResponseHeader(t, conn)
-				}
-				got := readUDPFrame(t, conn)
-				if !bytes.Equal(got, payload) {
-					t.Fatalf("%s size %d: echo mismatch (got %d bytes)", srv.name, size, len(got))
-				}
-				t.Logf("%s size %d: echo round trip OK", srv.name, size)
-			}
+func TestVLESSS0UDPRoundtripB(t *testing.T) {
+	echoAddr, ok := recordingUDPEcho(t)
+	if !ok {
+		t.Skip("UDP loopback unavailable in this environment - item 1 return leg runs in CI")
+	}
+	vlessS0RoundtripBody(t, "server B (sing-box)", startVLESSServerB(t, "127.0.0.1"), parseAddr(t, echoAddr))
+}
 
-			// Several datagrams written before any read must
-			// come back as separate frames, in order, intact.
-			batch := [][]byte{pattern(100, 0xC1), pattern(200, 0xC2), pattern(300, 0xC3)}
-			for _, p := range batch {
-				writeUDPFrame(t, conn, p)
-			}
-			for i, p := range batch {
-				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-				got := readUDPFrame(t, conn)
-				if !bytes.Equal(got, p) {
-					t.Fatalf("%s batch %d: echo mismatch (got %d bytes, want %d)", srv.name, i, len(got), len(p))
-				}
-			}
-			t.Logf("%s batch: 3 datagrams returned as 3 frames in order", srv.name)
+func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget shadowsocks.Addr) {
+	srv := struct{ name string }{name: srvName}
+	{
+		// Every read gets its own short deadline, refreshed
+		// per operation: a stall anywhere is a bounded,
+		// attributable event in the log, never a silent
+		// 30-second hole.
+		conn := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
 
-			// Empty datagram: behaviour is measured, not
-			// presumed — a zero-length frame may or may not be
-			// forwarded/echoed, but the session must survive
-			// and carry the next datagram.
-			writeUDPFrame(t, conn, nil)
-			probe := pattern(512, 0xD1)
-			writeUDPFrame(t, conn, probe)
-			emptyEchoes := 0
-			for {
-				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-				got := readUDPFrame(t, conn)
-				if len(got) == 0 {
-					emptyEchoes++
-					continue
-				}
-				if !bytes.Equal(got, probe) {
-					t.Fatalf("%s after empty datagram: echo mismatch (got %d bytes)", srv.name, len(got))
-				}
-				break
+		// Asserted size ladder: every datagram must come
+		// back byte-identical as exactly one frame. The
+		// first frame is written before the response
+		// header is read: per S0 item 4 the server sends
+		// the response header merged with its first data
+		// write, so reading it first could wait forever.
+		// The ladder range is what both servers are
+		// asserted to round-trip; the boundary sizes
+		// above it are measured by the probes below,
+		// because the two servers' ceilings differ and
+		// item 1 asks what each ceiling is.
+		for i, size := range []int{1, 512, 8192} {
+			payload := pattern(size, byte(0xB0+size%13))
+			writeUDPFrame(t, conn, payload)
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			if i == 0 {
+				readVLESSResponseHeader(t, conn)
 			}
-			t.Logf("%s empty datagram: %d zero-length frame(s) echoed; session survived", srv.name, emptyEchoes)
-			_ = conn.Close()
+			got := readUDPFrame(t, conn)
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("%s size %d: echo mismatch (got %d bytes)", srv.name, size, len(got))
+			}
+			t.Logf("%s size %d: echo round trip OK", srv.name, size)
+		}
 
-			// Boundary probes, one fresh session per size so
-			// a poisoned session cannot contaminate the next
-			// measurement. Outcomes are recorded, not
-			// asserted: echoed intact / returned short /
-			// nothing returned are the three answers a server
-			// can give at and above its packet ceiling, and
-			// item 1 asks which server gives which. Known
-			// landmarks going in (measured): server B's
-			// upload reader accepts 16384 and closes the
-			// session at 16385 ("short buffer", local
-			// bisection); server B's return path answered a
-			// 16384 datagram with a 16382-byte frame and no
-			// second frame (CI run 52892040625) — truncation,
-			// not segmentation.
-			for _, size := range []int{16382, 16384, 32768} {
-				payload := pattern(size, byte(0xE0+size%7))
-				pc := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
-				writeUDPFrame(t, pc, payload)
-				_ = pc.SetDeadline(time.Now().Add(5 * time.Second))
-				hdr := make([]byte, vlessRespHdrLn)
-				if _, err := io.ReadFull(pc, hdr); err != nil {
-					t.Logf("%s probe %d: no response header (%v)", srv.name, size, err)
-					_ = pc.Close()
-					continue
-				}
-				var lb [2]byte
-				if _, err := io.ReadFull(pc, lb[:]); err != nil {
-					t.Logf("%s probe %d: response header received, no return frame (%v)", srv.name, size, err)
-					_ = pc.Close()
-					continue
-				}
-				n := int(binary.BigEndian.Uint16(lb[:]))
-				got := make([]byte, n)
-				if _, err := io.ReadFull(pc, got); err != nil {
-					t.Logf("%s probe %d: return frame length %d but payload unreadable (%v)", srv.name, size, n, err)
-					_ = pc.Close()
-					continue
-				}
-				switch {
-				case n == size && bytes.Equal(got, payload):
-					t.Logf("%s probe %d: echoed intact", srv.name, size)
-				case n < size && bytes.Equal(got, payload[:n]):
-					t.Logf("%s probe %d: return frame truncated to %d bytes (prefix intact, no second frame read)", srv.name, size, n)
-				default:
-					t.Logf("%s probe %d: return frame length %d, content differs", srv.name, size, n)
-				}
+		// Several datagrams written before any read must
+		// come back as separate frames, in order, intact.
+		batch := [][]byte{pattern(100, 0xC1), pattern(200, 0xC2), pattern(300, 0xC3)}
+		for _, p := range batch {
+			writeUDPFrame(t, conn, p)
+		}
+		for i, p := range batch {
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			got := readUDPFrame(t, conn)
+			if !bytes.Equal(got, p) {
+				t.Fatalf("%s batch %d: echo mismatch (got %d bytes, want %d)", srv.name, i, len(got), len(p))
+			}
+		}
+		t.Logf("%s batch: 3 datagrams returned as 3 frames in order", srv.name)
+
+		// Empty datagram: behaviour is measured, not
+		// presumed — a zero-length frame may or may not be
+		// forwarded/echoed, but the session must survive
+		// and carry the next datagram.
+		writeUDPFrame(t, conn, nil)
+		probe := pattern(512, 0xD1)
+		writeUDPFrame(t, conn, probe)
+		emptyEchoes := 0
+		for {
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			got := readUDPFrame(t, conn)
+			if len(got) == 0 {
+				emptyEchoes++
+				continue
+			}
+			if !bytes.Equal(got, probe) {
+				t.Fatalf("%s after empty datagram: echo mismatch (got %d bytes)", srv.name, len(got))
+			}
+			break
+		}
+		t.Logf("%s empty datagram: %d zero-length frame(s) echoed; session survived", srv.name, emptyEchoes)
+		_ = conn.Close()
+
+		// Boundary probes, one fresh session per size so
+		// a poisoned session cannot contaminate the next
+		// measurement. Outcomes are recorded, not
+		// asserted: echoed intact / returned short /
+		// nothing returned are the three answers a server
+		// can give at and above its packet ceiling, and
+		// item 1 asks which server gives which. Known
+		// landmarks going in (measured): server B's
+		// upload reader accepts 16384 and closes the
+		// session at 16385 ("short buffer", local
+		// bisection); server B's return path answered a
+		// 16384 datagram with a 16382-byte frame and no
+		// second frame (CI run 52892040625) — truncation,
+		// not segmentation.
+		for _, size := range []int{16382, 16384, 32768} {
+			payload := pattern(size, byte(0xE0+size%7))
+			pc := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
+			writeUDPFrame(t, pc, payload)
+			_ = pc.SetDeadline(time.Now().Add(5 * time.Second))
+			hdr := make([]byte, vlessRespHdrLn)
+			if _, err := io.ReadFull(pc, hdr); err != nil {
+				t.Logf("%s probe %d: no response header (%v)", srv.name, size, err)
 				_ = pc.Close()
+				continue
 			}
+			var lb [2]byte
+			if _, err := io.ReadFull(pc, lb[:]); err != nil {
+				t.Logf("%s probe %d: response header received, no return frame (%v)", srv.name, size, err)
+				_ = pc.Close()
+				continue
+			}
+			n := int(binary.BigEndian.Uint16(lb[:]))
+			got := make([]byte, n)
+			if _, err := io.ReadFull(pc, got); err != nil {
+				t.Logf("%s probe %d: return frame length %d but payload unreadable (%v)", srv.name, size, n, err)
+				_ = pc.Close()
+				continue
+			}
+			switch {
+			case n == size && bytes.Equal(got, payload):
+				t.Logf("%s probe %d: echoed intact", srv.name, size)
+			case n < size && bytes.Equal(got, payload[:n]):
+				t.Logf("%s probe %d: return frame truncated to %d bytes (prefix intact, no second frame read)", srv.name, size, n)
+			default:
+				t.Logf("%s probe %d: return frame length %d, content differs", srv.name, size, n)
+			}
+			_ = pc.Close()
+		}
 
-			// After all probes the server must still serve a
-			// fresh session end to end.
-			fresh := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
-			_ = fresh.SetDeadline(time.Now().Add(10 * time.Second))
-			p := pattern(512, 0xE2)
-			writeUDPFrame(t, fresh, p)
-			readVLESSResponseHeader(t, fresh)
-			if got := readUDPFrame(t, fresh); !bytes.Equal(got, p) {
-				t.Fatalf("%s fresh session after boundary probes: echo mismatch", srv.name)
-			}
-			t.Logf("%s fresh session after boundary probes: OK", srv.name)
-		})
+		// After all probes the server must still serve a
+		// fresh session end to end.
+		fresh := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
+		_ = fresh.SetDeadline(time.Now().Add(10 * time.Second))
+		p := pattern(512, 0xE2)
+		writeUDPFrame(t, fresh, p)
+		readVLESSResponseHeader(t, fresh)
+		if got := readUDPFrame(t, fresh); !bytes.Equal(got, p) {
+			t.Fatalf("%s fresh session after boundary probes: echo mismatch", srv.name)
+		}
+		t.Logf("%s fresh session after boundary probes: OK", srv.name)
 	}
 }
 
