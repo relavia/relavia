@@ -352,14 +352,14 @@ func TestVLESSS0UDPRoundtripA(t *testing.T) {
 	if !ok {
 		t.Skip("UDP loopback unavailable in this environment - item 1 return leg runs in CI")
 	}
-	// Server A's asserted ladder extends to 8190/8191:
-	// its return ceiling is known to sit below 8192
-	// (run 52897196714: an 8192 datagram was delivered to
-	// the target but its echo never returned), and the
-	// pass/fail line of an asserted size is the one piece
-	// of evidence a green CI run surfaces — the recorded
-	// probes below stay invisible in a passing log.
-	vlessS0RoundtripBody(t, "server A (xray)", startXrayVLESS(t, "127.0.0.1"), parseAddr(t, echoAddr), []int{1, 512, 4096, 8190, 8191})
+	// Server A's asserted ladder extends to 8190, its
+	// measured return ceiling: run 52904330546 bisected
+	// it exactly — 8190 round-trips byte-identical, an
+	// 8191 datagram is delivered to the target but its
+	// echo never returns (8192-byte packet buffer minus
+	// the 2-byte frame length). 8191 and above are
+	// covered by the recorded probes below.
+	vlessS0RoundtripBody(t, "server A (xray)", startXrayVLESS(t, "127.0.0.1"), parseAddr(t, echoAddr), []int{1, 512, 4096, 8190})
 }
 
 func TestVLESSS0UDPRoundtripB(t *testing.T) {
@@ -456,15 +456,14 @@ func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget s
 		// bisection); server B's return path answered a
 		// 16384 datagram with a 16382-byte frame and no
 		// second frame (CI run 52892040625) — truncation,
-		// not segmentation. Server A forwards an 8192
-		// datagram to the target (the recording echo
-		// logged its arrival, CI run 52897196714) but the
-		// 8192 echo never comes back, while 512 round-
-		// trips — a return-path ceiling at or below 8192
-		// (8192 minus the 2-byte frame length = 8190 is
-		// the standing hypothesis); the 8190/8192 probes
-		// below bisect it.
-		for _, size := range []int{8190, 8192, 16382, 16384, 32768} {
+		// not segmentation. Server A's return ceiling
+		// is exactly 8190 (CI run 52904330546: 8190
+		// round-trips, 8191 is delivered to the target
+		// but its echo never returns — silent loss, no
+		// truncation frame, no error in the server log);
+		// 8190 is in server A's asserted ladder, so the
+		// probes below start at 8191 for it.
+		for _, size := range []int{8191, 8192, 16382, 16384, 32768} {
 			payload := pattern(size, byte(0xE0+size%7))
 			pc := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
 			writeUDPFrame(t, pc, payload)
