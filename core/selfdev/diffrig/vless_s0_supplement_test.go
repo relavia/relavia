@@ -72,19 +72,27 @@ func findXray(t *testing.T) string {
 // outbound, listening on the given address ("127.0.0.1" for
 // the loopback legs, "0.0.0.0" for the non-loopback leg).
 //
-// The freedom outbound carries an explicit firewall allow
-// rule for loopback destinations: Xray v26's Direct/freedom
-// has a documented default safety policy (Project X docs,
-// Direct outbound page) under which traffic arriving from a
-// VLESS inbound is blocked toward private and reserved IP
-// ranges unless an allow rule matches. The first CI run of
-// this rig (run 52888719325) hit exactly that policy — the
-// server log read "target blocked by a firewall rule ...
-// blackholing connection" for the loopback echo target — so
-// the rig's test-only server allows loopback explicitly,
-// limited to the echo targets this rig dials. The server
-// logs at debug level for the same reason as server B: its
-// session lines are the closing evidence in the CI log.
+// The freedom outbound carries an explicit no-condition
+// firewall allow rule: Xray v26's Direct/freedom has a
+// documented default safety policy (Project X docs, Direct
+// outbound page) under which traffic arriving from a VLESS
+// inbound is blocked toward private and reserved IP ranges
+// unless an allow rule matches. This rig hit the policy in
+// two stages: CI run 52888719325 was blackholed at dial time
+// ("target blocked by a firewall rule") until a loopback
+// allow rule was added; with the loopback-only rule the TCP
+// legs and the UDP dial then passed, but no UDP echo frame
+// ever returned (runs 52889980404-52895635530) — the same
+// docs state that Direct also checks individual UDP packets
+// in both directions and drops blocked packets silently, so
+// a scoped rule that matches at dial time can still leave
+// the per-packet checks on the default policy. The
+// documented way to restore pre-policy behaviour is a
+// no-condition allow rule; this server is test-only and
+// dials nothing but rig-local targets, so it carries exactly
+// that. The server logs at debug level for the same reason
+// as server B: its session lines are the closing evidence in
+// the CI log.
 func startXrayVLESS(t *testing.T, listen string) string {
 	t.Helper()
 	bin := findXray(t)
@@ -104,7 +112,6 @@ func startXrayVLESS(t *testing.T, listen string) string {
 			"settings": map[string]any{
 				"firewall": []any{map[string]any{
 					"action": "allow",
-					"ip":     []string{"127.0.0.0/8", "::1/128"},
 				}},
 			},
 		}},
