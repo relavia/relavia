@@ -82,13 +82,15 @@ func findXray(t *testing.T) string {
 // server log read "target blocked by a firewall rule ...
 // blackholing connection" for the loopback echo target — so
 // the rig's test-only server allows loopback explicitly,
-// limited to the echo targets this rig dials.
+// limited to the echo targets this rig dials. The server
+// logs at debug level for the same reason as server B: its
+// session lines are the closing evidence in the CI log.
 func startXrayVLESS(t *testing.T, listen string) string {
 	t.Helper()
 	bin := findXray(t)
 	port := freePort(t)
 	cfg := map[string]any{
-		"log": map[string]any{"loglevel": "warning"},
+		"log": map[string]any{"loglevel": "debug"},
 		"inbounds": []any{map[string]any{
 			"listen": listen, "port": port, "protocol": "vless",
 			"settings": map[string]any{
@@ -235,21 +237,24 @@ func readVLESSResponseHeader(t *testing.T, conn net.Conn) {
 }
 
 // writeUDPFrame writes one native Cmd=0x02 datagram frame:
-// 2-byte big-endian length counting the payload itself.
+// 2-byte big-endian length counting the payload itself. The
+// frame goes out as a single write, the way real clients emit
+// one packet: server B's packet reader is segment-sensitive
+// (CI run 52889980404: when the length prefix and the payload
+// arrived as separate writes it closed the session with
+// "packet upload closed: short buffer"), so split writes are
+// a rig artefact, not a protocol statement. The sensitivity
+// itself is recorded in the S0 supplement write-up.
 func writeUDPFrame(t *testing.T, conn net.Conn, payload []byte) {
 	t.Helper()
 	if len(payload) > 0xFFFF {
 		t.Fatalf("payload %d exceeds the 2-byte frame length", len(payload))
 	}
-	var lb [2]byte
-	binary.BigEndian.PutUint16(lb[:], uint16(len(payload)))
-	if _, err := conn.Write(lb[:]); err != nil {
-		t.Fatalf("write frame length: %v", err)
-	}
-	if len(payload) > 0 {
-		if _, err := conn.Write(payload); err != nil {
-			t.Fatalf("write frame payload: %v", err)
-		}
+	frame := make([]byte, 2, 2+len(payload))
+	binary.BigEndian.PutUint16(frame, uint16(len(payload)))
+	frame = append(frame, payload...)
+	if _, err := conn.Write(frame); err != nil {
+		t.Fatalf("write frame (%d payload bytes): %v", len(payload), err)
 	}
 }
 
@@ -313,6 +318,7 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 				if !bytes.Equal(got, payload) {
 					t.Fatalf("size %d: echo mismatch (got %d bytes)", size, len(got))
 				}
+				t.Logf("size %d: echo round trip OK", size)
 			}
 
 			// Several datagrams written before any read must
