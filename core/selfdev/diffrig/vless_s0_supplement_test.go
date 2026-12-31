@@ -329,6 +329,24 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 				}
 				got := readUDPFrame(t, conn)
 				if !bytes.Equal(got, payload) {
+					// Diagnostic before the verdict: if the
+					// server segmented the return datagram, the
+					// remainder arrives as a following frame;
+					// log what actually comes next so the CI log
+					// distinguishes segmentation from truncation.
+					_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+					var lb [2]byte
+					if _, err := io.ReadFull(conn, lb[:]); err == nil {
+						n2 := int(binary.BigEndian.Uint16(lb[:]))
+						rest := make([]byte, n2)
+						_, _ = io.ReadFull(conn, rest)
+						joined := append(append([]byte{}, got...), rest...)
+						t.Logf("%s size %d: first return frame %d bytes, second frame %d bytes, reassembled match=%v",
+							srv.name, size, len(got), n2, bytes.Equal(joined, payload))
+					} else {
+						t.Logf("%s size %d: first return frame %d bytes, no second frame (%v) - truncated",
+							srv.name, size, len(got), err)
+					}
 					t.Fatalf("%s size %d: echo mismatch (got %d bytes)", srv.name, size, len(got))
 				}
 				t.Logf("%s size %d: echo round trip OK", srv.name, size)
@@ -343,9 +361,10 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 			for i, p := range batch {
 				got := readUDPFrame(t, conn)
 				if !bytes.Equal(got, p) {
-					t.Fatalf("batch %d: echo mismatch (got %d bytes, want %d)", i, len(got), len(p))
+					t.Fatalf("%s batch %d: echo mismatch (got %d bytes, want %d)", srv.name, i, len(got), len(p))
 				}
 			}
+			t.Logf("%s batch: 3 datagrams returned as 3 frames in order", srv.name)
 
 			// Empty datagram: behaviour is measured, not
 			// presumed — a zero-length frame may or may not be
@@ -367,7 +386,7 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 				}
 				break
 			}
-			t.Logf("empty datagram: %d zero-length frame(s) echoed; session survived", emptyEchoes)
+			t.Logf("%s empty datagram: %d zero-length frame(s) echoed; session survived", srv.name, emptyEchoes)
 
 			// Above-ceiling probe (32768-byte payload, twice
 			// server B's measured 16384 cap and the largest
