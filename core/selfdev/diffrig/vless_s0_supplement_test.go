@@ -383,7 +383,7 @@ func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget s
 		// above it are measured by the probes below,
 		// because the two servers' ceilings differ and
 		// item 1 asks what each ceiling is.
-		for i, size := range []int{1, 512, 8192} {
+		for i, size := range []int{1, 512, 4096} {
 			payload := pattern(size, byte(0xB0+size%13))
 			writeUDPFrame(t, conn, payload)
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -448,8 +448,15 @@ func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget s
 		// bisection); server B's return path answered a
 		// 16384 datagram with a 16382-byte frame and no
 		// second frame (CI run 52892040625) — truncation,
-		// not segmentation.
-		for _, size := range []int{16382, 16384, 32768} {
+		// not segmentation. Server A forwards an 8192
+		// datagram to the target (the recording echo
+		// logged its arrival, CI run 52897196714) but the
+		// 8192 echo never comes back, while 512 round-
+		// trips — a return-path ceiling at or below 8192
+		// (8192 minus the 2-byte frame length = 8190 is
+		// the standing hypothesis); the 8190/8192 probes
+		// below bisect it.
+		for _, size := range []int{8190, 8192, 16382, 16384, 32768} {
 			payload := pattern(size, byte(0xE0+size%7))
 			pc := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
 			writeUDPFrame(t, pc, payload)
