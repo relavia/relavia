@@ -352,7 +352,14 @@ func TestVLESSS0UDPRoundtripA(t *testing.T) {
 	if !ok {
 		t.Skip("UDP loopback unavailable in this environment - item 1 return leg runs in CI")
 	}
-	vlessS0RoundtripBody(t, "server A (xray)", startXrayVLESS(t, "127.0.0.1"), parseAddr(t, echoAddr))
+	// Server A's asserted ladder extends to 8190/8191:
+	// its return ceiling is known to sit below 8192
+	// (run 52897196714: an 8192 datagram was delivered to
+	// the target but its echo never returned), and the
+	// pass/fail line of an asserted size is the one piece
+	// of evidence a green CI run surfaces — the recorded
+	// probes below stay invisible in a passing log.
+	vlessS0RoundtripBody(t, "server A (xray)", startXrayVLESS(t, "127.0.0.1"), parseAddr(t, echoAddr), []int{1, 512, 4096, 8190, 8191})
 }
 
 func TestVLESSS0UDPRoundtripB(t *testing.T) {
@@ -360,10 +367,10 @@ func TestVLESSS0UDPRoundtripB(t *testing.T) {
 	if !ok {
 		t.Skip("UDP loopback unavailable in this environment - item 1 return leg runs in CI")
 	}
-	vlessS0RoundtripBody(t, "server B (sing-box)", startVLESSServerB(t, "127.0.0.1"), parseAddr(t, echoAddr))
+	vlessS0RoundtripBody(t, "server B (sing-box)", startVLESSServerB(t, "127.0.0.1"), parseAddr(t, echoAddr), []int{1, 512, 4096, 8192})
 }
 
-func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget shadowsocks.Addr) {
+func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget shadowsocks.Addr, ladder []int) {
 	srv := struct{ name string }{name: srvName}
 	{
 		// Every read gets its own short deadline, refreshed
@@ -378,12 +385,13 @@ func vlessS0RoundtripBody(t *testing.T, srvName, serverAddr string, echoTarget s
 		// header is read: per S0 item 4 the server sends
 		// the response header merged with its first data
 		// write, so reading it first could wait forever.
-		// The ladder range is what both servers are
-		// asserted to round-trip; the boundary sizes
-		// above it are measured by the probes below,
-		// because the two servers' ceilings differ and
-		// item 1 asks what each ceiling is.
-		for i, size := range []int{1, 512, 4096} {
+		// The ladder is per-server (parameter): the sizes
+		// each server is asserted to round-trip; the
+		// boundary sizes above it are measured by the
+		// probes below, because the two servers'
+		// ceilings differ and item 1 asks what each
+		// ceiling is.
+		for i, size := range ladder {
 			payload := pattern(size, byte(0xB0+size%13))
 			writeUDPFrame(t, conn, payload)
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
