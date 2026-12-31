@@ -42,6 +42,7 @@ import (
 	"openproxy/core/routecfg"
 	"openproxy/core/selfdev/shadowsocks"
 	"openproxy/core/selfdev/trojan"
+	"openproxy/core/selfdev/vless"
 	"openproxy/core/selfdev/vmess"
 	"openproxy/core/singbox"
 	"openproxy/core/specnode"
@@ -292,7 +293,11 @@ func (a *Adapter) startRouted(ctx context.Context, n *specnode.Node, nodeID stri
 		return kernel.NewError(kernel.KindInvalidConfig, "selfdev.Start",
 			"vmess node with raw/tcp transport carries transport fields (path/host/serviceName) that belong to an out-of-scope transport", nil)
 	}
-	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess") {
+	if a.Policy() == PolicySelfdev && vlessHardInvalid(n) {
+		return kernel.NewError(kernel.KindInvalidConfig, "selfdev.Start",
+			"vless node carries fields that contradict its declared shape (transport fields on a raw/tcp node, or reality fields without security type reality)", nil)
+	}
+	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess" || n.Protocol == "vless") {
 		if ok, why := selfdevEligible(n); !ok {
 			return kernel.NewError(kernel.KindUnsupported, "selfdev.Start",
 				n.Protocol+" node is out of scope for the self-developed engine: "+why, nil)
@@ -439,6 +444,29 @@ func (a *Adapter) engineFor(n *specnode.Node) (engineClient, error) {
 			return nil, err
 		}
 		return vmessEngine{c: client}, nil
+	case "vless":
+		sec := n.Security
+		useTLS := sec != nil && sec.Type == "tls"
+		var sni string
+		var alpn []string
+		var insecure bool
+		if sec != nil {
+			sni, alpn, insecure = sec.ServerName, sec.ALPN, sec.AllowInsecure
+		}
+		client, err := vless.NewClient(vless.Config{
+			UUID:          n.VLESS.UUID,
+			Flow:          n.VLESS.Flow,
+			Encryption:    n.VLESS.Encryption,
+			TLS:           useTLS,
+			UDPEnabled:    n.UDP,
+			ServerName:    sni,
+			ALPN:          alpn,
+			AllowInsecure: insecure,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return vlessEngine{c: client}, nil
 	}
 	return nil, kernel.NewError(kernel.KindUnsupported, "selfdev.engineFor",
 		"no self-developed engine for protocol "+n.Protocol, nil)
@@ -552,14 +580,18 @@ func (a *Adapter) TestHandshakeNode(ctx context.Context, n *specnode.Node) (*ker
 		return nil, kernel.NewError(kernel.KindInvalidConfig, "selfdev.TestHandshake",
 			"vmess node with raw/tcp transport carries transport fields (path/host/serviceName) that belong to an out-of-scope transport", nil)
 	}
-	// Under the selfdev policy an out-of-scope Trojan/VMess
-	// node is an error, not a silent reroute to sing-box
+	if a.Policy() == PolicySelfdev && vlessHardInvalid(n) {
+		return nil, kernel.NewError(kernel.KindInvalidConfig, "selfdev.TestHandshake",
+			"vless node carries fields that contradict its declared shape (transport fields on a raw/tcp node, or reality fields without security type reality)", nil)
+	}
+	// Under the selfdev policy an out-of-scope Trojan/VMess/
+	// VLESS node is an error, not a silent reroute to sing-box
 	// (spec 02 section 4.4, spec 03 section 3.3): the
 	// forced-selfdev gear exists to prove the self-developed
 	// path, so falling back would hide the gap. (Under
 	// auto/singbox the same node routes to sing-box with the
 	// reason logged, per section 3.3.)
-	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess") {
+	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess" || n.Protocol == "vless") {
 		if ok, why := selfdevEligible(n); !ok {
 			return nil, kernel.NewError(kernel.KindUnsupported, "selfdev.TestHandshake",
 				n.Protocol+" node is out of scope for the self-developed engine: "+why, nil)
@@ -634,6 +666,8 @@ func selfdevEligible(n *specnode.Node) (bool, string) {
 		return trojanEligible(n)
 	case "vmess":
 		return vmessEligible(n)
+	case "vless":
+		return vlessEligible(n)
 	}
 	return false, "not a self-developed protocol: " + n.Protocol
 }
@@ -698,6 +732,88 @@ func vmessEligible(n *specnode.Node) (bool, string) {
 func vmessHardInvalid(n *specnode.Node) bool {
 	if n == nil || n.Protocol != "vmess" {
 		return false
+	}
+	switch n.TransportType() {
+	case "raw", "tcp", "":
+	default:
+		return false
+	}
+	t := n.Transport
+	return t != nil && (t.Path != "" || t.Host != "" || t.ServiceName != "")
+}
+
+// vlessEligible applies the VLESS v1 scope (spec 04 section
+// 2.3): base form only (flow empty, encryption empty/none),
+// raw/tcp transport, security none or tls without fp or
+// certificate pinning. REALITY, Vision (flow), the stream
+// transports and header camouflage are out of scope and route
+// to sing-box with the reason recorded; a non-none encryption
+// string is out of scope in BOTH engines (the control group
+// refuses it too, spec 04 section 1.3), so the reason says so
+// and the selfdev policy surfaces it as KindUnsupported. The
+// config-contradiction shapes (raw TCP carrying transport
+// fields; reality fields without security type reality) are
+// handled separately by vlessHardInvalid, which the selfdev
+// policy reports as an error instead of silently routing
+// away.
+func vlessEligible(n *specnode.Node) (bool, string) {
+	if n.VLESS == nil {
+		return false, "missing vless credentials"
+	}
+	if _, err := vless.ParseUUID(n.VLESS.UUID); err != nil {
+		return false, "vless uuid is not a standard UUID"
+	}
+	if n.VLESS.Flow != "" {
+		return false, "flow is out of scope for the self-developed engine: " + n.VLESS.Flow
+	}
+	if enc := n.VLESS.Encryption; enc != "" && enc != "none" {
+		return false, "vless encryption is not supported by either backend (only empty/none): " + enc
+	}
+	if sec := n.Security; sec != nil {
+		switch sec.Type {
+		case "", "none", "tls":
+			if sec.Fingerprint != "" {
+				return false, "uTLS fingerprint (fp) is out of scope for the self-developed engine"
+			}
+			if sec.CertificatePinSHA256 != "" {
+				return false, "certificate pinning is out of scope for the self-developed engine"
+			}
+			if sec.PublicKey != "" || sec.ShortID != "" || sec.SpiderX != "" {
+				return false, "vless node carries reality fields (publicKey/shortId/spiderX) without security type reality"
+			}
+		case "reality":
+			return false, "security type reality is out of scope for the self-developed engine"
+		default:
+			return false, "security type " + sec.Type + " is out of scope for the self-developed engine"
+		}
+	}
+	switch n.TransportType() {
+	case "raw", "tcp", "":
+		if t := n.Transport; t != nil && t.HeaderType != "" && t.HeaderType != "none" {
+			return false, "header camouflage on a raw/tcp vless node is out of scope"
+		}
+		if vlessHardInvalid(n) {
+			return false, "raw/tcp vless node carries transport fields (path/host/serviceName) that belong to an out-of-scope transport"
+		}
+		return true, ""
+	}
+	return false, "transport " + n.TransportType() + " is out of scope for the self-developed engine"
+}
+
+// vlessHardInvalid reports the config-contradiction shapes of
+// spec 04 section 2.3: a raw/tcp VLESS node carrying fields
+// that only belong to an out-of-scope transport (path, host,
+// serviceName), or a node carrying REALITY-only fields
+// (publicKey, shortId, spiderX) while its security type is not
+// reality. Such a node must be rejected, never silently
+// ignored into a bare-TCP dial (Trojan slice discipline).
+func vlessHardInvalid(n *specnode.Node) bool {
+	if n == nil || n.Protocol != "vless" {
+		return false
+	}
+	if sec := n.Security; sec != nil && sec.Type != "reality" &&
+		(sec.PublicKey != "" || sec.ShortID != "" || sec.SpiderX != "") {
+		return true
 	}
 	switch n.TransportType() {
 	case "raw", "tcp", "":
@@ -783,6 +899,9 @@ func nodeFingerprint(n *specnode.Node) string {
 		}
 		fmt.Fprintf(h, "vmess|%s|%d|%s|udp=%v", c.UUID, aid, c.Cipher, n.UDP)
 	}
+	if c := n.VLESS; c != nil {
+		fmt.Fprintf(h, "vless|%s|%s|%s|udp=%v", c.UUID, c.Flow, c.Encryption, n.UDP)
+	}
 	if s := n.Security; s != nil {
 		fmt.Fprintf(h, "|sec:%s|%s|%v|%v|%s|%s", s.Type, s.ServerName, s.ALPN, s.AllowInsecure, s.Fingerprint, s.CertificatePinSHA256)
 	}
@@ -817,6 +936,9 @@ func (a *Adapter) selfdevHandshake(ctx context.Context, n *specnode.Node) (*kern
 	}
 	if n.Protocol == "vmess" {
 		return a.vmessHandshake(ctx, n)
+	}
+	if n.Protocol == "vless" {
+		return a.vlessHandshake(ctx, n)
 	}
 	res := &kernel.HandshakeResult{NodeID: n.ID, TestedAt: time.Now()}
 	cred := n.Shadowsocks
@@ -1026,6 +1148,88 @@ func (a *Adapter) vmessHandshake(ctx context.Context, n *specnode.Node) (*kernel
 	}
 	// Reading the response runs the engine's response-header
 	// verification (response V) before any payload byte.
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	_ = resp.Body.Close()
+	res.OK = true
+	res.Latency = time.Since(start)
+	return res, nil
+}
+
+// vlessHandshake performs the probe with the self-developed
+// VLESS engine, under the success rule of spec 04 section
+// 3.2. VLESS has no response authentication value to verify,
+// and a VLESS server may fall back bad-UUID connections to an
+// ordinary web site (fallbacks), so the identity predicate
+// takes its VLESS-specific form, as pinned by S0 item 13:
+// (1) the engine's strict response-header verification -
+// version byte 0 and a self-consistent Addons length - must
+// pass before any payload byte is yielded (a fallback site's
+// HTTP answer starts with 'H' and fails the version check);
+// and (2) the probe target's own HTTP response must actually
+// come back through the session. Neither half alone is
+// enough: "some bytes arrived" is the Trojan false positive
+// all over again, and is a G4 veto sample for this slice.
+func (a *Adapter) vlessHandshake(ctx context.Context, n *specnode.Node) (*kernel.HandshakeResult, error) {
+	res := &kernel.HandshakeResult{NodeID: n.ID, TestedAt: time.Now()}
+	eng, err := a.engineFor(n)
+	if err != nil {
+		res.Error = kernel.NewError(kernel.KindHandshakeFailed, "selfdev.TestHandshake",
+			"self-developed engine refused the node", err)
+		return res, nil
+	}
+	client := eng.(vlessEngine).c
+	probe, err := url.Parse(a.opts.ProbeURL)
+	if err != nil || probe.Host == "" {
+		return nil, kernel.NewError(kernel.KindInternal, "selfdev.TestHandshake",
+			"invalid probe URL", err)
+	}
+	probeHost := probe.Hostname()
+	probePort := 80
+	if p := probe.Port(); p != "" {
+		fmt.Sscanf(p, "%d", &probePort)
+	}
+	parentCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.opts.ProbeTimeout)
+		defer cancel()
+	}
+	serverAddr := net.JoinHostPort(n.Server, strconv.Itoa(n.Port))
+	target := shadowsocks.Addr{Host: probeHost, Port: probePort}
+
+	start := time.Now()
+	conn, err := client.DialTCP(ctx, serverAddr, target)
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	path := probe.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, probe.Host)
+	if _, err := io.WriteString(conn, req); err != nil {
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	// Reading the response runs the engine's strict
+	// response-header verification before any payload byte is
+	// yielded; a fallback answer never gets this far.
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		if parentCtx.Err() != nil {

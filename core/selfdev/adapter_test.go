@@ -32,6 +32,18 @@ func vmessNode(cipher string) *specnode.Node {
 	}
 }
 
+func vlessNode() *specnode.Node {
+	return &specnode.Node{
+		SchemaVersion: "1.0",
+		ID:            "n4",
+		Protocol:      "vless",
+		Server:        "127.0.0.1",
+		Port:          10087,
+		UDP:           true,
+		VLESS:         &specnode.CredVLESS{UUID: "40732040-0000-4000-8000-000000000003"},
+	}
+}
+
 func trojanNode(password string) *specnode.Node {
 	return &specnode.Node{
 		SchemaVersion: "1.0",
@@ -61,7 +73,84 @@ func TestSelfdevEligible(t *testing.T) {
 		}(), false, "plugin transport"},
 		{"multi psk", ssNode("2022-blake3-aes-256-gcm", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="), false, "multi-segment PSK"},
 		{"not shadowsocks", &specnode.Node{Protocol: "trojan"}, false, "missing trojan credentials"},
-		{"not a self-developed protocol", &specnode.Node{Protocol: "vless"}, false, "not a self-developed protocol"},
+		{"not a self-developed protocol", &specnode.Node{Protocol: "hysteria2"}, false, "not a self-developed protocol"},
+		{"vless missing creds", &specnode.Node{Protocol: "vless"}, false, "missing vless credentials"},
+		{"vless eligible", vlessNode(), true, ""},
+		{"vless encryption none eligible", func() *specnode.Node {
+			n := vlessNode()
+			n.VLESS.Encryption = "none"
+			return n
+		}(), true, ""},
+		{"vless tls eligible", func() *specnode.Node {
+			n := vlessNode()
+			n.Security = &specnode.Security{Type: "tls", ServerName: "example.com"}
+			return n
+		}(), true, ""},
+		{"vless bad uuid out", func() *specnode.Node {
+			n := vlessNode()
+			n.VLESS.UUID = "not-a-uuid"
+			return n
+		}(), false, "not a standard UUID"},
+		{"vless flow vision out", func() *specnode.Node {
+			n := vlessNode()
+			n.VLESS.Flow = "xtls-rprx-vision"
+			return n
+		}(), false, "flow is out of scope"},
+		{"vless flow udp443 out", func() *specnode.Node {
+			n := vlessNode()
+			n.VLESS.Flow = "xtls-rprx-vision-udp443"
+			return n
+		}(), false, "flow is out of scope"},
+		{"vless encryption non-none out", func() *specnode.Node {
+			n := vlessNode()
+			n.VLESS.Encryption = "mlkem768x25519plus.native.600s.0123456789abcdef"
+			return n
+		}(), false, "encryption is not supported by either backend"},
+		{"vless encryption unknown out", func() *specnode.Node {
+			n := vlessNode()
+			n.VLESS.Encryption = "auto"
+			return n
+		}(), false, "encryption is not supported by either backend"},
+		{"vless reality out", func() *specnode.Node {
+			n := vlessNode()
+			n.Security = &specnode.Security{Type: "reality", PublicKey: "pk"}
+			return n
+		}(), false, "security type reality"},
+		{"vless reality fields without reality out", func() *specnode.Node {
+			n := vlessNode()
+			n.Security = &specnode.Security{Type: "tls", PublicKey: "pk"}
+			return n
+		}(), false, "reality fields"},
+		{"vless fp out", func() *specnode.Node {
+			n := vlessNode()
+			n.Security = &specnode.Security{Type: "tls", Fingerprint: "chrome"}
+			return n
+		}(), false, "uTLS fingerprint"},
+		{"vless pin out", func() *specnode.Node {
+			n := vlessNode()
+			n.Security = &specnode.Security{Type: "tls", CertificatePinSHA256: "abc"}
+			return n
+		}(), false, "certificate pinning"},
+		{"vless ws out", func() *specnode.Node {
+			n := vlessNode()
+			n.Transport = &specnode.Transport{Type: "ws", Path: "/ws"}
+			return n
+		}(), false, "out of scope"},
+		{"vless grpc out", func() *specnode.Node {
+			n := vlessNode()
+			n.Transport = &specnode.Transport{Type: "grpc", ServiceName: "svc"}
+			return n
+		}(), false, "out of scope"},
+		{"vless http header out", func() *specnode.Node {
+			n := vlessNode()
+			n.Transport = &specnode.Transport{Type: "tcp", HeaderType: "http"}
+			return n
+		}(), false, "header camouflage"},
+		{"vless raw with transport fields", func() *specnode.Node {
+			n := vlessNode()
+			n.Transport = &specnode.Transport{Type: "tcp", Path: "/x"}
+			return n
+		}(), false, "transport fields"},
 		{"vmess missing creds", &specnode.Node{Protocol: "vmess"}, false, "missing vmess credentials"},
 		{"vmess eligible", vmessNode(""), true, ""},
 		{"vmess eligible alterId nil", func() *specnode.Node {

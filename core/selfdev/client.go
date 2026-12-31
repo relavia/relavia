@@ -7,6 +7,7 @@ import (
 
 	"openproxy/core/selfdev/shadowsocks"
 	"openproxy/core/selfdev/trojan"
+	"openproxy/core/selfdev/vless"
 	"openproxy/core/selfdev/vmess"
 )
 
@@ -66,5 +67,17 @@ func (e vmessEngine) DialTCP(ctx context.Context, serverAddr string, target shad
 }
 
 func (e vmessEngine) DialUDP(ctx context.Context, serverAddr string) (packetConn, error) {
+	return e.c.DialUDP(ctx, serverAddr)
+}
+
+// vlessEngine adapts the VLESS client to engineClient, for
+// the same return-type reason as ssEngine.
+type vlessEngine struct{ c *vless.Client }
+
+func (e vlessEngine) DialTCP(ctx context.Context, serverAddr string, target shadowsocks.Addr) (net.Conn, error) {
+	return e.c.DialTCP(ctx, serverAddr, target)
+}
+
+func (e vlessEngine) DialUDP(ctx context.Context, serverAddr string) (packetConn, error) {
 	return e.c.DialUDP(ctx, serverAddr)
 }
