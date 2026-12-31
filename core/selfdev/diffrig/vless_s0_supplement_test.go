@@ -1,0 +1,513 @@
+//go:build with_quic && with_utls && with_wireguard
+
+package diffrig
+
+// VLESS S0 supplement rig (spec: docs/自研协议路线-04-vless.md
+// section 6, S0 report items 1 and 10). The S0 pass verified
+// the native Cmd=0x02 header acceptance at three inbounds and
+// the own-adapter code facts, but two legs could not close in
+// the local sandbox (it blocks server-side raw UDP sendto and
+// rewrites non-loopback traffic): the UDP round trip itself,
+// and the control group's behaviour toward a plaintext VLESS
+// server at a non-loopback address. Both legs live here so CI
+// (an unrestricted Linux runner) closes them with log
+// evidence, exactly like the VMess S0 item 6 return leg.
+//
+// The client below is a rig-local raw-byte assembly written
+// from the protocol page (request header layout, 2-byte
+// big-endian length framing counting the payload itself); it
+// shares no code with any engine (there is no VLESS engine
+// yet — S1 has not started) or with the control group.
+// Servers: A = Xray-core v26.12.22 (black-box binary, located
+// via RELAVIA_XRAY or PATH; the version and SHA2-256 are
+// locked by the S0 report item 11), B = a sing-box VLESS
+// inbound via the rig's startBox. The control group is the
+// sing-box VLESS outbound driven through a local mixed
+// inbound, mirroring the VMess rig.
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"openproxy/core/selfdev/shadowsocks"
+)
+
+const (
+	vlessUUID      = "40732040-0000-4000-8000-000000000002"
+	vlessCmdTCP    = 0x01
+	vlessCmdUDP    = 0x02
+	vlessRespHdrLn = 2 // version byte + addons length byte
+)
+
+// --- servers --------------------------------------------------------
+
+func findXray(t *testing.T) string {
+	t.Helper()
+	if p := os.Getenv("RELAVIA_XRAY"); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+		t.Fatalf("RELAVIA_XRAY=%s does not exist", p)
+	}
+	p, err := exec.LookPath("xray")
+	if err != nil {
+		t.Skip("xray binary not found (set RELAVIA_XRAY): server A legs skip")
+	}
+	return p
+}
+
+// startXrayVLESS starts server A (Xray-core) with a plaintext
+// VLESS inbound (decryption none, raw tcp) and a freedom
+// outbound, listening on the given address ("127.0.0.1" for
+// the loopback legs, "0.0.0.0" for the non-loopback leg).
+func startXrayVLESS(t *testing.T, listen string) string {
+	t.Helper()
+	bin := findXray(t)
+	port := freePort(t)
+	cfg := map[string]any{
+		"log": map[string]any{"loglevel": "warning"},
+		"inbounds": []any{map[string]any{
+			"listen": listen, "port": port, "protocol": "vless",
+			"settings": map[string]any{
+				"clients":    []any{map[string]any{"id": vlessUUID}},
+				"decryption": "none",
+			},
+			"streamSettings": map[string]any{"network": "tcp"},
+		}},
+		"outbounds": []any{map[string]any{"protocol": "freedom"}},
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "xray.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "run", "-c", path)
+	var logBuf bytes.Buffer
+	cmd.Stdout = &logBuf
+	cmd.Stderr = &logBuf
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Logf("xray log:\n%s", logBuf.String())
+		}
+	})
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	waitPort(t, addr)
+	return addr
+}
+
+// startVLESSServerB starts server B: a sing-box VLESS inbound
+// with a direct outbound, listening on the given address.
+func startVLESSServerB(t *testing.T, listen string) string {
+	t.Helper()
+	port := freePort(t)
+	startBox(t, map[string]any{
+		"log": map[string]any{"level": "error"},
+		"inbounds": []any{map[string]any{
+			"type": "vless", "tag": "vl-in",
+			"listen": listen, "listen_port": port,
+			"users": []any{map[string]any{"uuid": vlessUUID}},
+		}},
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
+	})
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	waitPort(t, addr)
+	return addr
+}
+
+// --- raw-byte client --------------------------------------------------
+
+func vlessUUIDBytes(t *testing.T) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(strings.ReplaceAll(vlessUUID, "-", ""))
+	if err != nil || len(raw) != 16 {
+		t.Fatalf("bad test UUID: %v", err)
+	}
+	return raw
+}
+
+// vlessHeader assembles the request header from the protocol
+// page: version(1)=0, UUID(16), addons length(1)=0, command(1),
+// port(2, big-endian, before the address), address (type byte +
+// bytes; IPv4=0x01, domain=0x02 with 1-byte length, IPv6=0x03).
+func vlessHeader(t *testing.T, cmd byte, target shadowsocks.Addr) []byte {
+	t.Helper()
+	hdr := []byte{0x00}
+	hdr = append(hdr, vlessUUIDBytes(t)...)
+	hdr = append(hdr, 0x00, cmd)
+	var pb [2]byte
+	binary.BigEndian.PutUint16(pb[:], uint16(target.Port))
+	hdr = append(hdr, pb[:]...)
+	ip := net.ParseIP(target.Host)
+	switch {
+	case ip != nil && ip.To4() != nil:
+		hdr = append(hdr, 0x01)
+		hdr = append(hdr, ip.To4()...)
+	case ip != nil:
+		hdr = append(hdr, 0x03)
+		hdr = append(hdr, ip.To16()...)
+	default:
+		if len(target.Host) > 255 {
+			t.Fatalf("domain too long: %q", target.Host)
+		}
+		hdr = append(hdr, 0x02, byte(len(target.Host)))
+		hdr = append(hdr, target.Host...)
+	}
+	return hdr
+}
+
+// dialVLESSRaw opens a TCP connection to the server and writes
+// the request header as its own first write (the asymmetric
+// send timing recorded by S0 item 4).
+func dialVLESSRaw(t *testing.T, serverAddr string, cmd byte, target shadowsocks.Addr) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", serverAddr, 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial %s: %v", serverAddr, err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Write(vlessHeader(t, cmd, target)); err != nil {
+		t.Fatalf("write request header: %v", err)
+	}
+	return conn
+}
+
+// readVLESSResponseHeader reads and checks the 2-byte response
+// header (version, addons length) and skips any addons bytes.
+func readVLESSResponseHeader(t *testing.T, conn net.Conn) {
+	t.Helper()
+	hdr := make([]byte, vlessRespHdrLn)
+	if _, err := io.ReadFull(conn, hdr); err != nil {
+		t.Fatalf("read response header: %v", err)
+	}
+	if hdr[0] != 0x00 {
+		t.Fatalf("response version byte = %#x, want 0x00", hdr[0])
+	}
+	if hdr[1] != 0x00 {
+		// Basic form: addons are empty in every S0 sample. Skip
+		// by length per spec, but record the surprise loudly.
+		t.Logf("response addons length = %d, want 0 (basic form); skipping by length", hdr[1])
+		if _, err := io.CopyN(io.Discard, conn, int64(hdr[1])); err != nil {
+			t.Fatalf("skip response addons: %v", err)
+		}
+	}
+}
+
+// writeUDPFrame writes one native Cmd=0x02 datagram frame:
+// 2-byte big-endian length counting the payload itself.
+func writeUDPFrame(t *testing.T, conn net.Conn, payload []byte) {
+	t.Helper()
+	if len(payload) > 0xFFFF {
+		t.Fatalf("payload %d exceeds the 2-byte frame length", len(payload))
+	}
+	var lb [2]byte
+	binary.BigEndian.PutUint16(lb[:], uint16(len(payload)))
+	if _, err := conn.Write(lb[:]); err != nil {
+		t.Fatalf("write frame length: %v", err)
+	}
+	if len(payload) > 0 {
+		if _, err := conn.Write(payload); err != nil {
+			t.Fatalf("write frame payload: %v", err)
+		}
+	}
+}
+
+// readUDPFrame reads one response datagram frame. The native
+// form carries no per-packet address: the frame is length +
+// payload only, and the source is by construction the session
+// target from the request header.
+func readUDPFrame(t *testing.T, conn net.Conn) []byte {
+	t.Helper()
+	var lb [2]byte
+	if _, err := io.ReadFull(conn, lb[:]); err != nil {
+		t.Fatalf("read frame length: %v", err)
+	}
+	n := int(binary.BigEndian.Uint16(lb[:]))
+	payload := make([]byte, n)
+	if n > 0 {
+		if _, err := io.ReadFull(conn, payload); err != nil {
+			t.Fatalf("read frame payload (%d bytes): %v", n, err)
+		}
+	}
+	return payload
+}
+
+// --- S0 item 1: UDP round trip ----------------------------------------
+
+// TestVLESSS0UDPRoundtrip closes S0 item 1's open tail: full
+// native Cmd=0x02 round trips against servers A and B —
+// return framing, per-packet source presentation (none: the
+// session target is the only source identity), empty
+// datagram behaviour, and the single-packet size range.
+func TestVLESSS0UDPRoundtrip(t *testing.T) {
+	echoAddr, ok := udpEchoServer(t)
+	if !ok {
+		t.Skip("UDP loopback unavailable in this environment - item 1 return leg runs in CI")
+	}
+	echoTarget := parseAddr(t, echoAddr)
+	for _, srv := range []struct {
+		name string
+		addr string
+	}{
+		{"server A (xray)", startXrayVLESS(t, "127.0.0.1")},
+		{"server B (sing-box)", startVLESSServerB(t, "127.0.0.1")},
+	} {
+		t.Run(srv.name, func(t *testing.T) {
+			conn := dialVLESSRaw(t, srv.addr, vlessCmdUDP, echoTarget)
+			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+
+			// Asserted size ladder: every datagram must come
+			// back byte-identical as exactly one frame. The
+			// first frame is written before the response
+			// header is read: per S0 item 4 the server sends
+			// the response header merged with its first data
+			// write, so reading it first could wait forever.
+			for i, size := range []int{1, 512, 8192, 32768} {
+				payload := pattern(size, byte(0xB0+size%13))
+				writeUDPFrame(t, conn, payload)
+				if i == 0 {
+					readVLESSResponseHeader(t, conn)
+				}
+				got := readUDPFrame(t, conn)
+				if !bytes.Equal(got, payload) {
+					t.Fatalf("size %d: echo mismatch (got %d bytes)", size, len(got))
+				}
+			}
+
+			// Several datagrams written before any read must
+			// come back as separate frames, in order, intact.
+			batch := [][]byte{pattern(100, 0xC1), pattern(200, 0xC2), pattern(300, 0xC3)}
+			for _, p := range batch {
+				writeUDPFrame(t, conn, p)
+			}
+			for i, p := range batch {
+				got := readUDPFrame(t, conn)
+				if !bytes.Equal(got, p) {
+					t.Fatalf("batch %d: echo mismatch (got %d bytes, want %d)", i, len(got), len(p))
+				}
+			}
+
+			// Empty datagram: behaviour is measured, not
+			// presumed — a zero-length frame may or may not be
+			// forwarded/echoed, but the session must survive
+			// and carry the next datagram.
+			writeUDPFrame(t, conn, nil)
+			probe := pattern(512, 0xD1)
+			writeUDPFrame(t, conn, probe)
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			emptyEchoes := 0
+			for {
+				got := readUDPFrame(t, conn)
+				if len(got) == 0 {
+					emptyEchoes++
+					continue
+				}
+				if !bytes.Equal(got, probe) {
+					t.Fatalf("after empty datagram: echo mismatch (got %d bytes)", len(got))
+				}
+				break
+			}
+			t.Logf("empty datagram: %d zero-length frame(s) echoed; session survived", emptyEchoes)
+
+			// Frame-length ceiling probe (65535-byte payload):
+			// the frame length admits it, the underlying UDP
+			// datagram limit (~65507) may not. Outcome is
+			// recorded either way; afterwards the server must
+			// still serve a fresh session.
+			huge := pattern(65535, 0xE1)
+			writeUDPFrame(t, conn, huge)
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			var lb [2]byte
+			if _, err := io.ReadFull(conn, lb[:]); err != nil {
+				t.Logf("65535-byte datagram: no return frame (%v) - session state unknown, probing fresh session", err)
+			} else if n := int(binary.BigEndian.Uint16(lb[:])); n == len(huge) {
+				got := make([]byte, n)
+				if _, err := io.ReadFull(conn, got); err != nil {
+					t.Fatalf("65535-byte datagram: truncated return frame: %v", err)
+				}
+				if !bytes.Equal(got, huge) {
+					t.Fatalf("65535-byte datagram: echo corrupted")
+				}
+				t.Logf("65535-byte datagram: echoed intact")
+			} else {
+				t.Logf("65535-byte datagram: unexpected return frame length %d", n)
+			}
+			_ = conn.Close()
+
+			fresh := dialVLESSRaw(t, srv.addr, vlessCmdUDP, echoTarget)
+			_ = fresh.SetDeadline(time.Now().Add(10 * time.Second))
+			p := pattern(512, 0xE2)
+			writeUDPFrame(t, fresh, p)
+			readVLESSResponseHeader(t, fresh)
+			if got := readUDPFrame(t, fresh); !bytes.Equal(got, p) {
+				t.Fatalf("fresh session after ceiling probe: echo mismatch")
+			}
+		})
+	}
+}
+
+// --- S0 item 10: plaintext server at a non-loopback address -----------
+
+// nonLoopbackAddrs returns the candidate server addresses for
+// the item 10 leg: the CI-provided public-form alias
+// (RELAVIA_VLESS_PUBADDR, a global-unicast documentation-range
+// address bound to the runner's loopback interface) when set,
+// plus the first non-loopback IPv4 interface address.
+func nonLoopbackAddrs(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	if a := os.Getenv("RELAVIA_VLESS_PUBADDR"); a != "" {
+		if ip := net.ParseIP(a); ip != nil && ip.To4() != nil {
+			out = append(out, a)
+		} else {
+			t.Fatalf("RELAVIA_VLESS_PUBADDR=%q is not an IPv4 address", a)
+		}
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.To4() == nil || ip.IsLoopback() {
+				continue
+			}
+			s := ip.String()
+			dup := false
+			for _, o := range out {
+				if o == s {
+					dup = true
+				}
+			}
+			if !dup {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// startVLESSControlClient starts the control group: a sing-box
+// mixed inbound whose outbound is a plaintext VLESS client
+// (the own adapter's compile shape: type/uuid only, no tls)
+// to the server at pubAddr:port.
+func startVLESSControlClient(t *testing.T, serverAddr string) string {
+	t.Helper()
+	host, port := hostPort(serverAddr)
+	cport := freePort(t)
+	startBox(t, map[string]any{
+		"log": map[string]any{"level": "error"},
+		"inbounds": []any{map[string]any{
+			"type": "mixed", "tag": "in",
+			"listen": "127.0.0.1", "listen_port": cport,
+		}},
+		"outbounds": []any{
+			map[string]any{
+				"type": "vless", "tag": "vl-out",
+				"server": host, "server_port": port,
+				"uuid": vlessUUID,
+			},
+			map[string]any{"type": "direct", "tag": "direct"},
+		},
+		"route": map[string]any{"final": "vl-out"},
+	})
+	addr := fmt.Sprintf("127.0.0.1:%d", cport)
+	waitPort(t, addr)
+	return addr
+}
+
+// TestVLESSS0PlaintextNonLoopback closes S0 item 10's open
+// tail: does the control group connect to a plaintext
+// (security=none) VLESS server addressed by a non-loopback,
+// public-form address, or does it refuse/warn like the Xray
+// client precedent noted in the S0 report? The own adapter's
+// code contains no address-based restriction (S0 code fact);
+// this leg is the on-the-wire witness. A raw-client TCP leg
+// to the same server isolates the server side.
+func TestVLESSS0PlaintextNonLoopback(t *testing.T) {
+	candidates := nonLoopbackAddrs(t)
+	if len(candidates) == 0 {
+		t.Skip("no non-loopback IPv4 address in this environment - item 10 leg needs CI or a real LAN")
+	}
+	echoAddr := startEchoTCP(t)
+	echoTarget := parseAddr(t, echoAddr)
+	for _, pub := range candidates {
+		ip := net.ParseIP(pub)
+		t.Logf("candidate server address %s: loopback=%v private=%v globalUnicast=%v",
+			pub, ip.IsLoopback(), ip.IsPrivate(), ip.IsGlobalUnicast())
+		for _, srv := range []struct {
+			name string
+			addr string // loopback form of the same server
+		}{
+			{"server A (xray)", startXrayVLESS(t, "0.0.0.0")},
+			{"server B (sing-box)", startVLESSServerB(t, "0.0.0.0")},
+		} {
+			_, port := hostPort(srv.addr)
+			pubAddr := fmt.Sprintf("%s:%d", pub, port)
+			t.Run(fmt.Sprintf("%s via %s", srv.name, pub), func(t *testing.T) {
+				// Server-side witness: the raw client speaks
+				// plaintext VLESS (Cmd=0x01) to the server at
+				// its non-loopback address.
+				raw := dialVLESSRaw(t, pubAddr, vlessCmdTCP, echoTarget)
+				_ = raw.SetDeadline(time.Now().Add(15 * time.Second))
+				ping := pattern(4096, 0xF1)
+				if _, err := raw.Write(ping); err != nil {
+					t.Fatalf("raw write: %v", err)
+				}
+				readVLESSResponseHeader(t, raw)
+				got := make([]byte, len(ping))
+				if _, err := io.ReadFull(raw, got); err != nil {
+					t.Fatalf("raw echo read: %v", err)
+				}
+				if !bytes.Equal(got, ping) {
+					t.Fatalf("raw echo corrupted via %s", pubAddr)
+				}
+				_ = raw.Close()
+
+				// The item itself: the control group (sing-box
+				// outbound, own compile shape) toward the same
+				// plaintext server at the same address.
+				mixed := startVLESSControlClient(t, pubAddr)
+				conn := socks5Connect(t, mixed, echoTarget)
+				got2 := echoRoundTrip(t, conn, pattern(8192, 0xF2))
+				_ = conn.Close()
+				if !bytes.Equal(got2, pattern(8192, 0xF2)) {
+					t.Fatalf("control-group echo corrupted via %s", pubAddr)
+				}
+				t.Logf("control group: plaintext VLESS to %s (%s) connected and echoed - no address-based refusal", srv.name, pubAddr)
+			})
+		}
+	}
+}

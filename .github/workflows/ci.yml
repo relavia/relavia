@@ -60,6 +60,29 @@ jobs:
           mkdir -p /tmp/v2ray && unzip -q /tmp/v2ray.zip -d /tmp/v2ray
           chmod +x /tmp/v2ray/v2ray
           echo "RELAVIA_V2RAY=/tmp/v2ray/v2ray" >> "$GITHUB_ENV"
+      - name: Install xray (VLESS S0 supplement server A)
+        # Pinned to v26.12.22, the version locked by the VLESS
+        # route S0 verification (item 11); the zip SHA2-256
+        # matches the official .dgst recorded there. Test peer
+        # only: not linked into or distributed with the product.
+        run: |
+          curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip
+          echo "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e  /tmp/xray.zip" | sha256sum -c -
+          mkdir -p /tmp/xray && unzip -q /tmp/xray.zip -d /tmp/xray
+          chmod +x /tmp/xray/xray
+          echo "RELAVIA_XRAY=/tmp/xray/xray" >> "$GITHUB_ENV"
+          # Public-form server address for the VLESS S0 item 10
+          # leg: a global-unicast documentation-range address
+          # (RFC 5737 TEST-NET-3) bound to the loopback
+          # interface, so the control group dials a non-loopback,
+          # non-private address value while traffic stays on the
+          # runner. Only exported when the alias really took.
+          if sudo ip addr add 203.0.113.10/32 dev lo 2>/dev/null; then
+            echo "RELAVIA_VLESS_PUBADDR=203.0.113.10" >> "$GITHUB_ENV"
+            echo "public-form alias 203.0.113.10 bound to lo"
+          else
+            echo "could not bind public-form alias; item 10 leg falls back to the interface address"
+          fi
       - name: Test selfdev differential rig (official build tags)
         working-directory: core
         run: |
