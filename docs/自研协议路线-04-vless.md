@@ -3,7 +3,7 @@
 > 定位：方案书第 6 章「自研内核渐进路线」**K-3 批次**的 VLESS 部分实施规格与测试计划（方案书 6.1：K-3 = VLESS（含 TLS），「主体不难，难在 Reality 与 Vision，单独立项攻坚」；4.1 协议矩阵：VLESS 自研替换排序第 4，「Reality 为全矩阵最难单项」）。对应第 14 章 Step 24（K-3/K-4 批次）的 VLESS 切片；方案书对 Step 24 的口径是「专项攻坚，门禁从严，必要时引入外部安全评审」——本文的范围裁定（§1.3）正是这一口径的落地：v1 只吃协议主体，Reality 与 Vision 不在本切片内攻坚，留待 Step 24 的独立子项。
 > 本文只定规格、接线与门禁，**不含实现代码**；实现另行立项，须按本文门禁逐项过关后才许替换默认路径。
 > 体例与纪律沿用 `docs/自研协议路线-01-shadowsocks.md`（下称「01 号路线」）、`docs/自研协议路线-02-trojan.md`（下称「02 号路线」）与 `docs/自研协议路线-03-vmess.md`（下称「03 号路线」）：同一复合适配器、同一三档 backend 策略、同一差分四层与 G1–G7 门禁框架；本文只写 VLESS 的差异与具体化，冲突处以本文的 VLESS 专项裁定为准并回写理由。
-> 基线事实（2026-12-31 核对）：复合适配器 `core/selfdev` 已含自研 Shadowsocks、Trojan、VMess 三引擎并接线生产装配；现行 VLESS 出站由 `core/singbox` 适配器提供，锁定 sing-box **v1.14.4**（`core/go.mod`）。其能力矩阵中 VLESS 为 raw/tcp、ws、grpc、http、httpupgrade 五种传输 × {none, tls} 安全层，reality 仅在 raw/tcp 行且受构建特性 `featureUTLS`（with_utls）门控（`core/singbox/capabilities.go` 的 `specSupportBase` 与 `supportedSpec`）；`kernel.Capabilities()` 中 VLESS 仅 TCP 行标 UDP，TCP 行安全集为 {None, TLS, XTLSVision} 并在 utls 特性下加 Reality（同文件 `vlessTCPSecurity`）。统一模型 VLESS 凭据为 `credential.uuid` / `flow`（枚举："", `xtls-rprx-vision`, `xtls-rprx-vision-udp443`）/ `encryption`（不做枚举，缺省 none），Reality 参数在 `security` 内（`publicKey` / `shortId` / `spiderX`，见 `spec/unified-node-model.schema.json` 的 CredVLESS 与 Security）。自家编译路径的三个关键事实（`core/singbox/compile.go`，自家代码事实）：① `flow` 非空时原样编译为 sing-box 的 `flow` 字段；② `encryption` 非空且非 `none` 时以 `KindUnsupported` 拒绝（注释明示 sing-box 无 VLESS Encryption 支持）；③ `security.type = reality` 时编译路径强制填充 uTLS 指纹（fp 缺省 `chrome`，`buildClientTLS` 的 reality 分支）。
+> 基线事实（2026-12-31 核对）：复合适配器 `core/selfdev` 已含自研 Shadowsocks、Trojan、VMess 三引擎并接线生产装配；现行 VLESS 出站由 `core/singbox` 适配器提供，锁定 sing-box **v1.14.4**（`core/go.mod`）。其能力矩阵中 VLESS 为 raw/tcp、ws、grpc、http、httpupgrade 五种传输 × {none, tls} 安全层，reality 仅在 raw/tcp 行且受构建特性 `featureUTLS`（with_utls）门控（`core/singbox/capabilities.go` 的 `specSupportBase` 与 `supportedSpec`）；`kernel.Capabilities()` 中 VLESS 仅 TCP 行标 UDP，TCP 行安全集为 {None, TLS, XTLSVision} 并在 utls 特性下加 Reality（同文件 `vlessTCPSecurity`）。统一模型 VLESS 凭据为 `credential.uuid` / `flow`（枚举："", `xtls-rprx-vision`, `xtls-rprx-vision-udp443`）/ `encryption`（不做枚举，缺省 none），Reality 参数在 `security` 内（`publicKey` / `shortId` / `spiderX`，见 `spec/unified-node-model.schema.json` 的 CredVLESS 与 Security）。自家编译路径的三个关键事实（`core/singbox/compile.go`，自家代码事实）：① `flow` 非空时原样编译为 sing-box 的 `flow` 字段；② `encryption` 非空且非 `none` 时在编译层以 `KindUnsupported` 拒绝（注释明示 sing-box 无 VLESS Encryption 支持）——但 S0 实测（§6 第 7 条）表明该拒绝经 `Start`/`TestHandshake` 表面被再包装为 `KindInternal`，两处口径不一致，详见 §6 第 7 条回写；③ `security.type = reality` 时编译路径强制填充 uTLS 指纹（fp 缺省 `chrome`，`buildClientTLS` 的 reality 分支）。
 
 ---
 
@@ -40,7 +40,7 @@
 | 项 | 处置 |
 |---|---|
 | 服务端（inbound）实现，含 fallbacks 回落站 | 不做。Relavia 产品形态是客户端；fallbacks 是**服务端行为**，客户端侧的边界见 §2.2 末与 §3.2。测试台用主流服务端实现作对端（§4.1），不自研服务端凑数 |
-| **flow = `xtls-rprx-vision` / `xtls-rprx-vision-udp443`（XTLS Vision）** | **v1 不做，单独立项。** 正面裁定与依据：Vision 不是一个头字段而是一套数据面状态机——flow 值经请求头 Addons 的 ProtoBuf 字段上线（§2.2），其数据面要对内层 TLS 握手记录做填充（padding）、识别内层 TLS 1.3 后转入直通（splice/penetrate，不再二次加密）、并带 UDP 443 拦截语义（`xtls-rprx-vision` 拦截目标端口 443 的 UDP 以迫使 QUIC 回退，`-udp443` 变体不拦截，Project X 官方配置文档口径）。它的正确性判据不在 VLESS 头部字节而在内层 TLS 记录的长度/时序形态，差分口径、向量体系、服务端台架都与基础形态不同构；且存量 Vision 节点绝大多数与 REALITY 或 TLS 绑定，REALITY 本身 v1 出局（见下条），单做 Vision+TLS 的覆盖收益有限。方案书已把 Vision 与 Reality 并列为 K-3 攻坚项、Step 24 专项处理——裁定：`flow` 非空的节点按 §3.3 固定走 sing-box 并留痕；`selfdev` 档下以 `KindUnsupported` 明示拒绝。列为 **v2 首要扩展面**，但 v2 须以独立规格补充（Vision 专项）立项，不许在 v1 实现阶段顺手塞入 |
+| **flow = `xtls-rprx-vision` / `xtls-rprx-vision-udp443`（XTLS Vision）** | **v1 不做，单独立项。**（S0 回写 2026-12-31：现行 Xray-core v26.12.22 已移除 `xtls-rprx-vision-udp443` 取值，入站配置加载即报错 `flow doesn't support "xtls-rprx-vision-udp443" in this version`；该枚举值在模型与本文中暂保留登记，生态现状以此为准，见 §6 第 5 条。） 正面裁定与依据：Vision 不是一个头字段而是一套数据面状态机——flow 值经请求头 Addons 的 ProtoBuf 字段上线（§2.2），其数据面要对内层 TLS 握手记录做填充（padding）、识别内层 TLS 1.3 后转入直通（splice/penetrate，不再二次加密）、并带 UDP 443 拦截语义（`xtls-rprx-vision` 拦截目标端口 443 的 UDP 以迫使 QUIC 回退，`-udp443` 变体不拦截，Project X 官方配置文档口径）。它的正确性判据不在 VLESS 头部字节而在内层 TLS 记录的长度/时序形态，差分口径、向量体系、服务端台架都与基础形态不同构；且存量 Vision 节点绝大多数与 REALITY 或 TLS 绑定，REALITY 本身 v1 出局（见下条），单做 Vision+TLS 的覆盖收益有限。方案书已把 Vision 与 Reality 并列为 K-3 攻坚项、Step 24 专项处理——裁定：`flow` 非空的节点按 §3.3 固定走 sing-box 并留痕；`selfdev` 档下以 `KindUnsupported` 明示拒绝。列为 **v2 首要扩展面**，但 v2 须以独立规格补充（Vision 专项）立项，不许在 v1 实现阶段顺手塞入 |
 | **security.type = `reality`（REALITY）** | **v1 不做，出局回退 sing-box 并留痕。** 依据（三条，缺一不成立）：① REALITY 客户端本质是改造 TLS 握手——借用真实第三方站点的 TLS 1.3 握手与证书完成表面校验，同时以 X25519 ECDH + HKDF 派生认证键、把认证信息加密嵌入 ClientHello 的 Session ID 字段，并**必须**用 uTLS 生成浏览器指纹形态的 ClientHello（fp 在 REALITY 下是必填项而非可选伪装，自家编译路径对 reality 节点缺省填充 fp=`chrome` 即为此事实，见文首基线事实 ③）；这三件分别撞 §0 红线 1（不自研 TLS 协议行为）、红线 2（不自研 uTLS）与标准库 `crypto/tls` 的能力边界（无法定制 Session ID 与指纹）。② 对照组侧 REALITY 本就受 `with_utls` 构建特性门控，是挂接内核的特性而非协议本体。③ 方案书明示「Reality 为全矩阵最难单项」、K-3「单独立项攻坚」、Step 24「必要时引入外部安全评审」——它的立项规格、评审与门禁强度都不是一个协议切片 v1 能顺带承载的。裁定：`security.type = reality` 的节点按 §3.3 固定走 sing-box 并留痕（出局判定以 `security.type` 为准，**不以 fp 是否非空为准**——reality 节点 fp 在模型里可以为空、由编译路径填充，两条出局理由必须分开，见 §2.3）；`selfdev` 档下以 `KindUnsupported` 明示拒绝。REALITY 的后续处理以 Step 24 独立规格为准，届时须先裁定 uTLS 引入与外部安全评审，本规格不预设结论 |
 | **encryption 非空且非 `none`（VLESS Encryption，`mlkem768x25519plus.*` 串）** | **v1 不做，且不构成回退情形。** 该形态 2025-08 才合入 Xray（v25.9.5 为首个稳定版），是 ML-KEM-768 + X25519 混合后量子握手 + 0-RTT ticket 复用的独立密码学子系统；公开材料目前只有 Project X 配置文档的点分块格式说明（握手方法块 / 外观块 `native`·`xorpub`·`random` / 会话恢复块 / padding 块 / 密钥块），没有协议级的字节规范文档可供按 01–03 号路线的「先向量、后实现」纪律施工。更关键的是现状：**对照组 sing-box v1.14.4 不支持该形态，自家编译路径已以 `KindUnsupported` 拒绝**（基线事实 ②）——这类节点在当前产品里即不可用，不存在「自研不支持、回退 sing-box 兜底」的路径。裁定：自研 v1 对 `encryption` 非空非 `none` 与对照组同口径以 `KindUnsupported` 明示拒绝并留痕，登记为**上游生态缺口而非自研缺口**；列 v2 候选，立项前须先完成字节级规范来源核查（S0 式），且其密码学组装须按 §0 红线 1 只许用已审标准原语（ML-KEM 与 X25519 均有标准/成熟库实现，红线禁的是自创构造、不是该形态本身） |
 | WebSocket / gRPC / HTTP(h2) / httpupgrade 传输 | **v1 不做**（与 02/03 号路线同构的节奏裁定）：带这些 `transport.type` 的节点固定走 sing-box 并留痕，不许静默忽略传输字段按裸 TCP 直连。列为 v2 扩展面（排序在 Vision 专项之后，见 §7） |
@@ -49,7 +49,7 @@
 | uTLS 指纹（`security.fingerprint` 非空，security=tls/none 时） | v1 不自研 uTLS，理由与处置同 02/03 号路线：非空即出局回退 sing-box 并留痕；为空时两组均为各自 TLS 栈默认指纹，差异如实登记。（REALITY 下的 fp 是另一回事，见 REALITY 条。） |
 | 证书指纹钉扎（`security.certificatePinSha256` 非空） | v1 不做，同 02/03 号路线：非空即出局回退 sing-box 并留痕，v2 再议 |
 | **UDP 的 xudp 承载** | **v1 不做。** xudp 不是 Cmd=0x02 的包转发：它走 Mux 命令（Cmd=0x03）之上的会话复用帧（会话 ID、每包自带地址、FullCone 语义，Project X 协议页链接的 XUDP 说明），与 Mux 会话层耦合为一个子系统；而 Mux 本身 v1 不做（见下条）。裁定：自研 v1 的 UDP 只做原生 Cmd=0x02 形态（§2.2）；xudp 随 Mux 一起列 v2。**与对照组缺省的形态差如实登记为冲突 C-1**：自家编译路径不发 `packet_encoding` 字段（自家代码事实），对照组在该编译产物下的 UDP 有效缺省按其官方配置文档为 xudp——即两组 UDP 线上形态先天不同构，G1/G2 的 UDP 结论必须建立在服务端实测可互通之上，不许默认同构（§6 第 1 条为本切片头号待核） |
-| **UDP 的 packetaddr 承载** | **v1 不做，列 v2 第一候选。** packetaddr 以魔术域名 `sp.packet-addr.v2fly.arpa` 为指令目标、每包以「SOCKS 式地址 + 2 B 长度 + 载荷」分帧（V2Fly/Project X 公开文档口径），无会话状态机，帧结构远比 xudp 简单；但统一模型未建模 `packet_encoding`（解析层对订阅中的该字段发「未建模、已忽略」警示，`core/parsers/subscription.go`，自家代码事实），v1 无字段可消费。v2 扩 UDP 覆盖时先做 packetaddr、再议 xudp/Mux（排序理由：无状态、低成本、先把对照组缺省之外的第二种承载吃下来） |
+| **UDP 的 packetaddr 承载** | **v1 不做，列 v2 第一候选。** packetaddr 以魔术域名 `sp.packet-addr.v2fly.arpa` 为指令目标、每包以「SOCKS 式地址 + 2 B 长度 + 载荷」分帧（V2Fly/Project X 公开文档口径），无会话状态机，帧结构远比 xudp 简单；但统一模型未建模 `packet_encoding`（解析层对订阅中的该字段发「未建模、已忽略」警示，`core/parsers/subscription.go`，自家代码事实），v1 无字段可消费。v2 扩 UDP 覆盖时先做 packetaddr、再议 xudp/Mux（排序理由：无状态、低成本、先把对照组缺省之外的第二种承载吃下来）。S0 回写 2026-12-31：packetaddr 的实际帧形经服务端 B 实测为「外层 2 B 长度前缀 + [SOCKS 式地址 + 载荷]」（与原生分帧共用外层长度）；服务端 A（Xray）与 C（v2ray）入站均不解 packetaddr（魔术域名被当普通域名目标拨号），只有 B（sing-box）入站解——互通面比预估更窄，v2 立项时以此为准（§6 第 1 条） |
 | Mux 多路复用（Cmd=0x03）与反向代理（Cmd=0x04，Rvs） | 不做：统一模型未建模 multiplex 字段，自家编译路径亦不发 multiplex 配置（自家代码事实）；自研不发 Cmd=0x03/0x04。Rvs 是服务端向的反向代理形态，客户端产品无此概念、模型无字段，不构成缺口 |
 | 非规范 UUID 形态（自定义字符串经 UUIDv5 映射） | 不进模型：Project X 配置文档允许 30 字节以内的任意字符串映射为 UUID 充当用户 ID，统一模型 schema 要求标准 UUID 形态，分享链接解析对坏 UUID 是反例拒绝。裁定同 03 号路线 C-4：自研只接受模型内的标准 UUID 字节，字符串映射形态不构成缺口 |
 | TUN/路由/DNS/断网保护 | 平台层既有成果不在本文范围；接线复用已落地的转发层，自研 VLESS 引擎只替换出站拨号，不得绕过或弱化既有路由与 kill switch 语义（§3.2） |
@@ -81,8 +81,8 @@
 +--------+----------+------------+----------+--------+--------+----------+----------+----------+
 ```
 
-- 版本：协议版本字节。协议页正文对取值有一句易误读的表述（测试版与正式版之别），**现行实现实际发送的取值不在本文写死，列 §6 第 2 条以黑盒实测钉死后回写本节并固化进向量**；
-- 等价 UUID：用户 ID 的 16 字节原始字节（不是字符串形态的字节）。「等价」的确切含义（服务端比对时哪些字节不参与）以官方文档与实测在 §6 第 8 条钉死，它直接决定 G4 错 UUID 样本的选值规则；
+- 版本：协议版本字节。协议页正文对取值有一句易误读的表述（测试版与正式版之别）。**S0 实测回写（2026-12-31，§6 第 2 条）：现行实现实际发送与接受的取值是 0**——对照组请求、服务端 A/B 的响应均为 0；版本 1 与 2 被 A、B 双双拒绝。向量按 0 固化；
+- 等价 UUID：用户 ID 的 16 字节原始字节（不是字符串形态的字节）。**S0 实测回写（2026-12-31，§6 第 8 条）：「等价」在服务端 A（Xray）指 byte 6、7（`time_hi_and_version` 字段两字节）不参与比对、任意取值均接受，其余 14 字节逐字节比对；服务端 B（sing-box）则 16 字节全比对。** G4 错 UUID 样本的选值规则据此定版：错值必须落在 byte 6、7 之外（如末字节），否则样本对 A 无效；
 - Addons：ProtoBuf 编码的 TLV 结构，现行只承载 Flow 等调度信息；无 Addons 时长度 M = 0、无序列化开销（协议页原文）。**flow 值是经 Addons 的 ProtoBuf 字段上线的，不是请求头的独立字段**——配置层的 `credential.flow` 与线上的 Addons 是同一件事的两面，v2 做 Vision 时此点是入口。v1 的自研只发 M = 0 的请求头；
 - 命令 Cmd：0x01 = TCP、0x02 = UDP、0x03 = Mux、0x04 = Rvs（反向代理）；v1 只发 0x01/0x02；
 - Port 在地址**之前**（2 B 大端）——与 VMess 相同、与 SOCKS5/Trojan 相反，是实现与向量最易错位处，向量须专门钉死；
@@ -101,11 +101,11 @@
 - 版本字节与请求同值；Addons 现行通常为空（N = 0），但服务端可回带 Addons（协议页为响应侧预留了携带信息的设计）——自研响应解析器**必须按长度字段解析并跳过 Addons，不许假设 N = 0**，这是健壮性要求也是 §4.5 的 fuzz 面；
 - 响应头之后即目标的响应流，无响应认证、无长度封装。
 
-**UDP 形态（Cmd=0x02，原生）**：VLESS 的 UDP 与 Trojan/VMess 同理，不是独立 UDP 传输：客户端仍在流承载上发请求头，Cmd=0x02 表示其后的数据部分承载 UDP 数据报，指令头目标即该 UDP 会话的目标。其后每包以 **2 B 大端长度前缀**分帧（公开文档口径）。分帧的计数口径、回程的切分与来源地址呈现、空数据报行为、单包上限、同一连接的目标复用语义，协议页均未给独立明文——全部列 §6 第 1 条黑盒实测钉死，不许据本节文字直接写代码后宣称已证。模型 `udp = false` 时自研只提供 TCP，UDP 请求以 `KindUnsupported` 明示拒绝（与 01/02/03 号路线同口径）。
+**UDP 形态（Cmd=0x02，原生）**：VLESS 的 UDP 与 Trojan/VMess 同理，不是独立 UDP 传输：客户端仍在流承载上发请求头，Cmd=0x02 表示其后的数据部分承载 UDP 数据报，指令头目标即该 UDP 会话的目标。其后每包以 **2 B 大端长度前缀**分帧（公开文档口径）。分帧的计数口径、回程的切分与来源地址呈现、空数据报行为、单包上限、同一连接的目标复用语义，协议页均未给独立明文——全部列 §6 第 1 条黑盒实测钉死，不许据本节文字直接写代码后宣称已证。**S0 实测回写（2026-12-31）：原生 Cmd=0x02 被服务端 A（Xray）、B（sing-box）、C（v2ray）三家入站接受（请求头与分帧解析均成立，服务端日志与行为取证）；2 B 长度计载荷本身（不含长度字段与任何地址项，原生形态下连接内目标由请求头唯一确定、无逐包地址）；本机沙箱封服务端出站 UDP 的裸 sendto，往返全程与回程分帧形态未能在本机闭环，挂 S1/G1 的 CI 回环腿（与 03 号路线 S0 第 6 条同一处置），详见 S0 核对报告。**模型 `udp = false` 时自研只提供 TCP，UDP 请求以 `KindUnsupported` 明示拒绝（与 01/02/03 号路线同口径）。
 
-**发送时序（形态项，非字节项）**：主流客户端把请求头与首批载荷合并发送而非先发一个独立小包（避免独立小包的长度特征）。这不影响互通正确性，但影响线上形态与对照组是否同构——列 §6 第 4 条以抓包分段实测对照组形态，自研对齐或登记分歧后回写本节。
+**发送时序（形态项，非字节项）**：列 §6 第 4 条以抓包分段实测对照组形态。**S0 实测回写（2026-12-31）：请求方向与「合并发送」的通行印象相反——对照组把 26 B 请求头作为独立首写、首批载荷随后另写；响应方向相反，服务端 A 把 2 B 响应头与首批载荷同写合并发出。自研按此非对称形态对齐：请求头独立首写、响应解析不得假设响应头独立成包。**
 
-**TLS 面（security=tls 时）**：VLESS 的 TLS 是外层承载安全，口径与 02 号路线 §2.2 的 TLS 面相同：SNI 取 `security.serverName`、ALPN 按模型值、默认严格校验、`allowInsecure` 只消费其值、TLS 下限 1.2。`flow` 为空 + TLS 即 Project X 配置文档所称的标准 TLS 代理形态。对照组在 VLESS+tls 形态下的 SNI/ALPN 缺省行为仍须实测确认（§6 第 9 条），不许以「与 Trojan/VMess 同一编译路径」代替实测结论。
+**TLS 面（security=tls 时）**：VLESS 的 TLS 是外层承载安全，口径与 02 号路线 §2.2 的 TLS 面相同：SNI 取 `security.serverName`、ALPN 按模型值、默认严格校验、`allowInsecure` 只消费其值、TLS 下限 1.2。`flow` 为空 + TLS 即 Project X 配置文档所称的标准 TLS 代理形态。对照组在 VLESS+tls 形态下的 SNI/ALPN 缺省行为仍须实测确认（§6 第 9 条），不许以「与 Trojan/VMess 同一编译路径」代替实测结论。**S0 实测回写（2026-12-31，§6 第 9 条，ClientHello 录制）：`serverName` 为空时对照组不发 SNI（server 为域名或 IP 字面量均然，不做主机名缺省填充）；ALPN 仅在模型显式配置时发送，缺省不发；fp 为空时 plain tls 走标准库形态 ClientHello（无 uTLS），fp 显式 `chrome` 时为 uTLS Chrome 形态（ALPN 含 h2/http1.1）。自研 TLS 面按此口径对齐。**
 
 **明文形态（security=none 且 encryption=none）**：请求头与载荷全程明文，UUID 与目标地址对链路观察者可见。Project X 官方配置文档的警告口径是：VLESS 必须配外层传输安全层，除非对端是私有地址（私有 IP/私有域名）且链路可信，或启用 VLESS Encryption。自研 v1 接受 security=none 形态（对照组支持、私有地址场景合法），**不擅自拒绝**；但该形态的明文性质必须在交付报告中如实标注（冲突 C-3），是否在解析/UI 层补警示另行裁定，不在本切片擅自扩大范围；现行 Xray 客户端对「向公网地址发明文 VLESS」另有拒绝先例，该生态差异列 §6 第 10 条核对后回写。
 
@@ -118,7 +118,7 @@
 | `protocol = "vless"` | 路由键：命中自研模块的协议之一（复合适配器内与 shadowsocks、trojan、vmess 并列） |
 | `server` / `port` | 流承载的拨号目标；port 无协议缺省（解析层已按链接/配置补齐，运行面不另设缺省，与 03 号路线同口径） |
 | `credential.uuid` | 16 B 用户 ID 原始字节；空/非法 UUID 在解析层即为反例，运行面再遇非法值以 `KindInvalidConfig` 拒绝，与现行 sing-box 适配器 `checkCompileInputs` 对空 UUID 的同点拒绝一致 |
-| `credential.flow` | 空串 → v1 范围内；`xtls-rprx-vision` / `xtls-rprx-vision-udp443` → 出局回退 sing-box 并留痕（§1.3）；枚举外值在解析层即为反例，运行面再遇以 `KindUnsupported` 拒绝 |
+| `credential.flow` | 空串 → v1 范围内；`xtls-rprx-vision` / `xtls-rprx-vision-udp443` → 出局回退 sing-box 并留痕（§1.3）；枚举外值在解析层即为反例，运行面再遇以 `KindUnsupported` 拒绝。S0 实测注（2026-12-31）：现行自家链路的实际分类与此行不完全一致——枚举外值由 `specnode.Validate` 以 `KindInvalidConfig` 拒绝；枚举内 `xtls-rprx-vision-udp443` 穿过校验后被 sing-box 在 Start 以「unsupported flow」拒绝并被包装为 `KindInternal`（§6 第 5/6 条）——自研落地时按本行口径实现，现行口径差登记为对照侧既有缺陷，不迁就 |
 | `credential.encryption` | 空串 / `none` → v1 范围内（空串按现行适配器编译口径与 `none` 同处置）；其余任何值 → `KindUnsupported` 拒绝（对照组同点同类拒绝，§1.3）。**特别钉死**：schema 对 encryption 不做枚举，未知串会穿过解析层到达运行面，运行面不许把未知串静默当 `none` 处理——静默降格为明文是本字段最坏的失败形态（冲突 C-5） |
 | `transport.type` | 空/raw/tcp → v1 范围内；ws/grpc/http/httpupgrade → 出局回退 sing-box 并留痕 |
 | `transport.headerType` | 空 / `none` → v1 范围内；`http` 等非空 → 出局（§1.3） |
@@ -135,11 +135,11 @@
 
 **与既有建模的冲突/出入（显式标注，逐条给处置）**：
 
-- **C-1 UDP 缺省形态差（本切片头号冲突）**：模型不建模 `packet_encoding`、自家编译不发该字段，对照组在该编译产物下的 UDP 有效缺省按其官方配置文档为 **xudp**（Mux 会话帧）；自研 v1 只做原生 Cmd=0x02。两组 UDP 线上形态因此**先天不同构**——这不是实现细节，而是直接决定 G1/G2 的 UDP 样本构造、服务端接受度与能力自报的范围问题：若服务端 A（Xray）对原生 Cmd=0x02 的接受度实测不成立，v1 的 UDP 范围必须收敛（只在实测可互通的服务端上宣称，或 UDP 整体出局只做 TCP）并回写 §1.2/§1.3，不许含糊宣称 UDP 已支持。实测路径见 §6 第 1 条。
+- **C-1 UDP 缺省形态差（本切片头号冲突）**：模型不建模 `packet_encoding`、自家编译不发该字段。**S0 实测回写（2026-12-31，§6 第 1 条）：对照组在该编译产物下的 UDP 实际线上形态经抓包定版为 xudp（Cmd=0x03 Mux 会话帧），与官方配置文档缺省口径一致；原生 Cmd=0x02 被服务端 A、B、C 三家入站接受（头部与分帧层取证），故 v1 的 UDP 范围维持原生 Cmd=0x02 全量，不收敛、不出局；往返全程与回程分帧挂 CI 回环腿闭环（本机沙箱限制），闭环前能力自报按 C-2 的保守口径。** 自研 v1 只做原生 Cmd=0x02。两组 UDP 线上形态因此**先天不同构**——这不是实现细节，而是直接决定 G1/G2 的 UDP 样本构造、服务端接受度与能力自报的范围问题：若服务端 A（Xray）对原生 Cmd=0x02 的接受度实测不成立，v1 的 UDP 范围必须收敛（只在实测可互通的服务端上宣称，或 UDP 整体出局只做 TCP）并回写 §1.2/§1.3，不许含糊宣称 UDP 已支持。实测路径见 §6 第 1 条。
 - **C-2 能力自报的口径差**：`kernel.Capabilities()` 中 VLESS TCP 行的安全集含 XTLSVision 与（utls 特性下）Reality，那是「flow/安全层可被对照组编译」的口径，不等于自研面。自研的能力自报不得多于实测已证者（01 号路线「多报即虚报」口径）：v1 落地时 VLESS 自研行只许标 raw TCP + {none, tls}（其 UDP 在 §6 第 1 条实测与 CI 回环通过后才许标），Vision/Reality/其余传输行继续由 sing-box 行承担。
 - **C-3 `none` 的安全呈现**：security=none + encryption=none 时 UUID 与载荷明文上线（§2.2）。模型与解析层目前对该组合无专门警示，这不是本切片要改的解析面，但自研不得让明文节点在 UI/日志上与 TLS 节点无区别呈现——实际后端留痕（§3.3）照常，明文性质在交付报告中如实标注。是否给解析层补警示，另行裁定（与 03 号路线 C-3 同处置）。
 - **C-4 非规范 UUID 形态**：见 §1.3 对应条（字符串→UUIDv5 映射不进模型）。
-- **C-5 encryption 字段的模型开放性**：schema 对 `encryption` 明确不做枚举（描述原文：其余取值随 VLESS Encryption 演进），意味着解析层会放行任意非 `none` 串到运行面，运行面的 `KindUnsupported` 拒绝（对照组与自研同点）是当前唯一防线。自研须保持同点同类拒绝并留痕；任何「未知 encryption 串按 none 跑」的实现都是把 PQ 加密节点静默降格为明文，列为 G4/代码评审的一票否决形态。
+- **C-5 encryption 字段的模型开放性**：schema 对 `encryption` 明确不做枚举（描述原文：其余取值随 VLESS Encryption 演进），意味着解析层会放行任意非 `none` 串到运行面，运行面的 `KindUnsupported` 拒绝（对照组与自研同点）是当前唯一防线。自研须保持同点同类拒绝并留痕；任何「未知 encryption 串按 none 跑」的实现都是把 PQ 加密节点静默降格为明文，列为 G4/代码评审的一票否决形态。S0 实测注（2026-12-31，§6 第 7 条）：现行 sing-box 适配器的拒绝点在编译层（`compileConfig` 内 `KindUnsupported`），`checkSupported`/`checkCompileInputs`/`specnode.Validate` 三处均放行，且 Start/TestHandshake 表面把编译错误再包装为 `KindInternal`——「同点同类」目前只在编译层成立、用户面 Kind 不一致；自研须做到校验层即拒 + 全表面 `KindUnsupported`，现行差登记在案。
 
 ### 2.4 密码学库选型（实现阶段的约束，本文先定）
 
@@ -151,7 +151,7 @@
 | X25519 / HKDF / ML-KEM-768 等 | **v1 不引入** | 它们只出现在出局的 REALITY 与 VLESS Encryption 面内；v2 立项时按其规格另行选型（只许标准/成熟库，§0 红线 1） |
 | 随机数 | `crypto/rand` | v1 协议本体无随机量需求（无时间戳、无随机 IV）；如实现需要任何随机量（本地会话标识等），唯一来源在此登记 |
 
-新增依赖目标：**零新增模块**（待 §6 第 14 条确认；差分台的服务端二进制是测试工具，不进产品依赖图，见 §4.1）。与 03 号路线相比这是 VLESS 主体简单的直接证据：它的密码学面不在协议里，在被 v1 出局的三个子系统里。
+新增依赖目标：**零新增模块**（S0 已确认，2026-12-31，§6 第 14 条：现行模块图中 protobuf 家族仅以间接依赖身份存在（经 sing-box 其他子系统引入），自家 VLESS 编译路径零 protobuf 引用；v1 只做 Addons 长度跳过，零新增模块成立；差分台的服务端二进制是测试工具，不进产品依赖图，见 §4.1）。与 03 号路线相比这是 VLESS 主体简单的直接证据：它的密码学面不在协议里，在被 v1 出局的三个子系统里。
 
 ---
 
@@ -170,7 +170,7 @@
 本地 mixed 入站、Step 11 路由/DNS 策略镜像、Step 12 kill switch 挂点与本地转发层均为复合适配器的既有部件，**VLESS 切片直接复用，不重建**。集成工作收敛为三件：
 
 - **出站段接入**：转发层按节点后端分发时，VLESS v1 范围内节点走自研引擎的流拨号 + VLESS 请求头构造，其余整会话委托 sing-box；Step 11/12 语义逐项保持的对照清单沿用既有清单，只增补 VLESS 出站段一行，未过则本切片不验收；
-- **握手面（TestHandshake）口径——VLESS 无响应认证，假阳性面与 Trojan 同构**：VLESS 响应头只有版本字节与 Addons，没有 VMess 的响应认证 V 可验，也没有 Trojan 式的协议内信号；且 VLESS 服务端可配 fallbacks 回落（§2.2），错 UUID 可能拿到一个看起来正常的网站响应。因此 `TestHandshake` 的成功判定必须满足：① 经自研出站向探测目标发起请求并收到目标的响应数据；② 响应满足**自家探针层的身份谓词**（与 Trojan 选项 A 修复后同一套身份校验口径，复用同一谓词，不为 VLESS 另造一套）——只验「TCP/TLS 连通」「请求头已发出」或「有任意字节回程」即判成功，与 Trojan 的假阳性同罪，列为 G4 一票否决项（§4.6）。对照组测活对 VLESS 的现行口径（是否验响应身份）列 §6 第 13 条核对，不许预设；
+- **握手面（TestHandshake）口径——VLESS 无响应认证，假阳性面与 Trojan 同构**：VLESS 响应头只有版本字节与 Addons，没有 VMess 的响应认证 V 可验，也没有 Trojan 式的协议内信号；且 VLESS 服务端可配 fallbacks 回落（§2.2），错 UUID 可能拿到一个看起来正常的网站响应。因此 `TestHandshake` 的成功判定必须满足：① 经自研出站向探测目标发起请求并收到目标的响应数据；② 响应满足**自家探针层的身份谓词**（与 Trojan 选项 A 修复后同一套身份校验口径；S0 回写 2026-12-31，§6 第 13 条：VLESS 响应头无身份回显字段，该谓词在 VLESS 上的具体形态是「响应头严格校验（版本字节 = 0、Addons 长度与实际字节一致）+ 探测响应确由目标返回」——现行对照组测活正是靠其出站的响应头版本校验偶然挡住 fallbacks 假阳性（实测：错 UUID + fallbacks 时回落站回以 200、探针仍判失败），自研不许依赖此偶然，须把响应头严格校验写成明文要求）——只验「TCP/TLS 连通」「请求头已发出」或「有任意字节回程」即判成功，与 Trojan 的假阳性同罪，列为 G4 一票否决项（§4.6）。对照组测活对 VLESS 的现行口径（是否验响应身份）列 §6 第 13 条核对，不许预设；
 - **TUN 形态**：与 02/03 号路线同口径——自研引擎只替换出站段；Trojan 切片交付报告 §3 已定版的生效范围（自研 plane 只在手动模式数据面 + 测活面生效，TUN 与系统代理一律 sing-box，Android libbox 会话同理）对 VLESS 同样适用，登记即可，不重复验收。
 
 ### 3.3 切换、回退与默认化纪律
@@ -300,20 +300,20 @@ VLESS 请求头**没有任何随机量**（无时间戳、无随机段、无 IV�
 
 > 本清单是 VLESS 切片的 S0 工作包。纪律：凡标注「黑盒实测」者，只许以对照组/服务端的**可观察行为**（互通结果、服务端侧明文记录、抓包长度与时序）定版，禁止读第三方实现源码，禁止由 sing-box 配置文档的字段表反推其线上行为；凡标注「案头复核」者，以规范原文与自家代码/文档为据。核对完成前不许写请求头/分帧编解码代码。
 
-1. **UDP（Cmd=0x02）承载语义（本切片头号待核）**（黑盒实测）：① 对照组在自家适配器编译产物下（不发 `packet_encoding`）的 UDP 实际线上形态——原生 Cmd=0x02 / packetaddr / Mux+XUDP 三者居其一，以服务端 A 侧明文记录与抓包定版（文档缺省只作假设，不作结论）；② 服务端 A（Xray）与 B（sing-box 入站）对原生 Cmd=0x02 的接受度：互通是否成立、其后分帧的计数口径（2 B 长度计载荷本身还是含其他项）、回程切分与来源地址呈现、空数据报行为、单包上限、目标不可达后的同流复用；③ 据 ①② 定版 v1 的 UDP 范围（原生形态全量 / 收敛 / 出局三选一，须有实测依据）并回写 §1.2、§1.3、§2.2 与冲突 C-1。
-2. **版本字节实际取值**（黑盒实测）：对照组实际发出的请求版本字节与服务端 A 实际接受/回送的版本字节（协议页正文「测试版 0 / 正式版 1」的表述与现行实现现状如何对应），结论钉入向量与 §2.2，不许据协议页文字直接写死。
-3. **Addons 的实际形态**（黑盒实测）：flow 空时对照组发出的 Addons 长度是否为 0（抓包/服务端明文记录）；服务端 A/B 在响应方向回带非空 Addons 的情形（何种配置或指令下出现）与内容形态，供响应解析器口径、§4.4 响应 Addons 样本与 fuzz 种子定版。
-4. **请求头与首包的发送时序**（黑盒实测）：对照组是请求头独立先行还是与首批载荷同写（抓包分段与时序观察），自研对齐或登记有意分歧后回写 §2.2。
-5. **flow 出局形态的对照组基线**（黑盒实测，仅为回退正确性）：Vision 节点经对照组的可用性基线（flow 两值 × {tls, reality} 组合各至少一组）——只作 G7 回退演练「回退后应通」的基线与 §4.1 服务端 A 第 ③ 组配置的验收，不作自研实现参照；REALITY 组的 ClientHello 形态**不作任何自研参照**（§0 红线）。
-6. **REALITY 出局正确性**（自家代码核对 + 黑盒实测）：自家适配器对 reality 节点的编译路径（utls 特性门控、fp 缺省填充、publicKey/shortId 的编译映射）在 `singbox`/`auto` 档下的行为如实核对，供 G7 断言；自研侧只核「识别、出局、留痕」三件事，不核 REALITY 线上行为本身。
-7. **encryption 非 `none` 的现状口径**（自家代码核对 + 黑盒实测）：以实际节点样本确认拒绝发生的确切点位与错误分类（`checkSupported` 与 compile 两处口径是否一致、文案如何），自研同点对齐；Project X 配置文档的点分块格式只作字段形态登记（§2.1 第 2 项），不作实现依据，不在本条做任何握手实测。
-8. **UUID 等价语义**（案头复核 + 黑盒实测）：协议页标题级概念「等价 UUID」的确切含义——服务端比对时哪些字节不参与（或全部参与）——先以 Project X 官方文档（含 UUID 映射标准）案头复核，再以服务端 A 实测（构造仅在特定字节不同的 UUID 样本）钉死；结论决定 §4.4 错 UUID 样本的选值规则并回写 §2.2。自定义字符串→UUIDv5 映射只登记、不进模型（C-4）。
-9. **VLESS + TLS 组的对照组缺省**（黑盒实测）：security=tls 时对照组的 SNI（serverName 空/非空 × server 为域名/IP 字面量）、ALPN（空时发不发）、fp 非空与钉扎非空的出局正确性、security=none 且 fp 非空这一矛盾形态的对照组行为；方法同 02/03 号路线 S0/S1 的 ClientHello 录制与证书样本，结论回写 §2.2 TLS 段与冲突处置。
-10. **明文形态的生态口径**（黑盒实测 + 案头复核）：security=none 节点对公网形态服务端连接时对照组是否有任何限制或警示（对照 Xray 客户端「拒绝向公网地址发明文 VLESS」的生态先例——该先例只作案头登记，须实测对照组行为后才许下结论）；结论回写冲突 C-3 的呈现口径。自研是否跟进任何限制须另行裁定，不在本条内擅自决定。
-11. **服务端 A/C 的版本锁定与许可证复核**（案头复核）：Xray-core 与 v2ray-core 的稳定版各锁定一个版本，LICENSE 原文按 Step 2 审计口径复核（Xray-core 为 MPL-2.0、v2ray-core 为 MIT，逐一核对原文与附加条款）并登记；测试二进制来源（官方发布物）与校验方式登记。未完成本条，服务端不许进测试台（§4.1）。
-12. **字节级案头复核组**（案头复核）：以协议页原文逐条复核 v1 用到的部分——请求头布局（版本/UUID/Addons 长度/Addons/Cmd/Port 在地址前/地址类型编号/域名长度前缀）、响应头布局、UDP 长度分帧的计数口径（2 B 大端、计载荷本身——与第 1 条实测互证）、Addons 的长度语义（1 B 上限 255）。Addons 的 ProtoBuf **字段级**结构（Flow 字段编号与编码）不在本条复核范围内——那是 v2 Vision 专项的案头工作，v1 只复核长度语义。复核结论逐条回写 §2.2，存疑处转黑盒实测，不许带疑写代码。
-13. **对照组 TestHandshake 对 VLESS 的成功判定口径**（自家代码核对 + 黑盒实测）：自家 sing-box 适配器测活路径对 VLESS 节点实际以何为成功（是否经数据面取回响应、是否验响应身份），以错 UUID 节点在无 fallbacks 与有 fallbacks 两种服务端形态下对两组测活的实测结果对照；结论回写 §3.2，并据此决定 G4 中对照组缺陷的预登记（同 02 号路线 §6 第 7 条与 03 号路线第 13 条的处置先例）。
-14. **ProtoBuf 与模块图存在性**（案头核对）：按第 3 条结论分两种情形——若 v1 只需 Addons 长度跳过，确认零新增模块成立并回写 §2.4；若结论要求字段级解析，核 `google.golang.org/protobuf` 是否已在现行模块图内（以 SBOM 为准），不在图内则按既有 SBOM/许可证流程引入并登记增量，结论回写 §2.4。
+1. **UDP（Cmd=0x02）承载语义（本切片头号待核）**【S0：半核实——核心结论已定版（对照组缺省 = xudp、原生被 A/B/C 接受、v1 维持原生），往返全程与回程分帧挂 CI，见 S0 核对报告】（黑盒实测）：① 对照组在自家适配器编译产物下（不发 `packet_encoding`）的 UDP 实际线上形态——原生 Cmd=0x02 / packetaddr / Mux+XUDP 三者居其一，以服务端 A 侧明文记录与抓包定版（文档缺省只作假设，不作结论）；② 服务端 A（Xray）与 B（sing-box 入站）对原生 Cmd=0x02 的接受度：互通是否成立、其后分帧的计数口径（2 B 长度计载荷本身还是含其他项）、回程切分与来源地址呈现、空数据报行为、单包上限、目标不可达后的同流复用；③ 据 ①② 定版 v1 的 UDP 范围（原生形态全量 / 收敛 / 出局三选一，须有实测依据）并回写 §1.2、§1.3、§2.2 与冲突 C-1。
+2. **版本字节实际取值**【S0：已核实——取值 0，已回写 §2.2】（黑盒实测）：对照组实际发出的请求版本字节与服务端 A 实际接受/回送的版本字节（协议页正文「测试版 0 / 正式版 1」的表述与现行实现现状如何对应），结论钉入向量与 §2.2，不许据协议页文字直接写死。
+3. **Addons 的实际形态**【S0：已核实——请求 M=0、基础形态响应 N=0 均实测；非空响应 Addons 仅随 flow 出现（出局面），解析按长度跳过口径不变】（黑盒实测）：flow 空时对照组发出的 Addons 长度是否为 0（抓包/服务端明文记录）；服务端 A/B 在响应方向回带非空 Addons 的情形（何种配置或指令下出现）与内容形态，供响应解析器口径、§4.4 响应 Addons 样本与 fuzz 种子定版。
+4. **请求头与首包的发送时序**【S0：已核实——请求头独立首写、响应头与首包合并，已回写 §2.2】（黑盒实测）：对照组是请求头独立先行还是与首批载荷同写（抓包分段与时序观察），自研对齐或登记有意分歧后回写 §2.2。
+5. **flow 出局形态的对照组基线**【S0：已核实——vision+tls 对照可用；vision+reality 对照（sing-box 客户端）对现行 Xray REALITY 认证失败而 Xray 客户端可通，属对照实现与现行 Xray 的互通缺口；udp443 已被现行 Xray 移除，基线以此为准】（黑盒实测，仅为回退正确性）：Vision 节点经对照组的可用性基线（flow 两值 × {tls, reality} 组合各至少一组）——只作 G7 回退演练「回退后应通」的基线与 §4.1 服务端 A 第 ③ 组配置的验收，不作自研实现参照；REALITY 组的 ClientHello 形态**不作任何自研参照**（§0 红线）。
+6. **REALITY 出局正确性**【S0：已核实——适配器编译路径四项（fp 缺省填充 chrome、publicKey 缺失 InvalidConfig、shortId 空串原样编译、spiderX 静默丢弃）均实测登记】（自家代码核对 + 黑盒实测）：自家适配器对 reality 节点的编译路径（utls 特性门控、fp 缺省填充、publicKey/shortId 的编译映射）在 `singbox`/`auto` 档下的行为如实核对，供 G7 断言；自研侧只核「识别、出局、留痕」三件事，不核 REALITY 线上行为本身。
+7. **encryption 非 `none` 的现状口径**【S0：已核实——拒绝点在编译层、表面 Kind 被包装为 Internal，两处口径不一致，已回写文首基线与 C-5】（自家代码核对 + 黑盒实测）：以实际节点样本确认拒绝发生的确切点位与错误分类（`checkSupported` 与 compile 两处口径是否一致、文案如何），自研同点对齐；Project X 配置文档的点分块格式只作字段形态登记（§2.1 第 2 项），不作实现依据，不在本条做任何握手实测。
+8. **UUID 等价语义**【S0：已核实——A 不比对 byte 6/7、B 全比对，已回写 §2.2 并定版错 UUID 样本选值规则】（案头复核 + 黑盒实测）：协议页标题级概念「等价 UUID」的确切含义——服务端比对时哪些字节不参与（或全部参与）——先以 Project X 官方文档（含 UUID 映射标准）案头复核，再以服务端 A 实测（构造仅在特定字节不同的 UUID 样本）钉死；结论决定 §4.4 错 UUID 样本的选值规则并回写 §2.2。自定义字符串→UUIDv5 映射只登记、不进模型（C-4）。
+9. **VLESS + TLS 组的对照组缺省**【S0：已核实——SNI/ALPN/fp/钉扎与 security=none+fp 矛盾形态均实测，已回写 §2.2】（黑盒实测）：security=tls 时对照组的 SNI（serverName 空/非空 × server 为域名/IP 字面量）、ALPN（空时发不发）、fp 非空与钉扎非空的出局正确性、security=none 且 fp 非空这一矛盾形态的对照组行为；方法同 02/03 号路线 S0/S1 的 ClientHello 录制与证书样本，结论回写 §2.2 TLS 段与冲突处置。
+10. **明文形态的生态口径**【S0：半核实——自家代码侧无任何限制/警示已核；本机沙箱合成网络封非回环流量，对照组对公网形态服务端的线上行为未能实测，待真实局域网或 CI 环境补测】（黑盒实测 + 案头复核）：security=none 节点对公网形态服务端连接时对照组是否有任何限制或警示（对照 Xray 客户端「拒绝向公网地址发明文 VLESS」的生态先例——该先例只作案头登记，须实测对照组行为后才许下结论）；结论回写冲突 C-3 的呈现口径。自研是否跟进任何限制须另行裁定，不在本条内擅自决定。
+11. **服务端 A/C 的版本锁定与许可证复核**【S0：已核实——Xray-core v26.12.22（MPL-2.0）、v2ray-core v5.53.0（MIT），官方发布物 SHA2-256 与官方 .dgst 双核一致】（案头复核）：Xray-core 与 v2ray-core 的稳定版各锁定一个版本，LICENSE 原文按 Step 2 审计口径复核（Xray-core 为 MPL-2.0、v2ray-core 为 MIT，逐一核对原文与附加条款）并登记；测试二进制来源（官方发布物）与校验方式登记。未完成本条，服务端不许进测试台（§4.1）。
+12. **字节级案头复核组**【S0：已核实——§2.2 逐条与协议页及实测互证，修正点见 S0 核对报告】（案头复核）：以协议页原文逐条复核 v1 用到的部分——请求头布局（版本/UUID/Addons 长度/Addons/Cmd/Port 在地址前/地址类型编号/域名长度前缀）、响应头布局、UDP 长度分帧的计数口径（2 B 大端、计载荷本身——与第 1 条实测互证）、Addons 的长度语义（1 B 上限 255）。Addons 的 ProtoBuf **字段级**结构（Flow 字段编号与编码）不在本条复核范围内——那是 v2 Vision 专项的案头工作，v1 只复核长度语义。复核结论逐条回写 §2.2，存疑处转黑盒实测，不许带疑写代码。
+13. **对照组 TestHandshake 对 VLESS 的成功判定口径**【S0：已核实——身份校验仅 Trojan 生效（代码事实）；fallbacks 回 200 的假阳性通道在服务端侧成立、被对照出站的响应头版本校验偶然挡住，已回写 §3.2】（自家代码核对 + 黑盒实测）：自家 sing-box 适配器测活路径对 VLESS 节点实际以何为成功（是否经数据面取回响应、是否验响应身份），以错 UUID 节点在无 fallbacks 与有 fallbacks 两种服务端形态下对两组测活的实测结果对照；结论回写 §3.2，并据此决定 G4 中对照组缺陷的预登记（同 02 号路线 §6 第 7 条与 03 号路线第 13 条的处置先例）。
+14. **ProtoBuf 与模块图存在性**【S0：已核实——零新增模块成立，已回写 §2.4】（案头核对）：按第 3 条结论分两种情形——若 v1 只需 Addons 长度跳过，确认零新增模块成立并回写 §2.4；若结论要求字段级解析，核 `google.golang.org/protobuf` 是否已在现行模块图内（以 SBOM 为准），不在图内则按既有 SBOM/许可证流程引入并登记增量，结论回写 §2.4。
 
 ---
 
