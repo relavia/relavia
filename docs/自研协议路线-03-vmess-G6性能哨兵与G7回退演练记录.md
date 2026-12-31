@@ -73,3 +73,39 @@ PolicyAuto + g7Comp（复用 Trojan 演练的 g7Logs/g7Comp，同包未重定义
 - 本记录文档。
 
 未改引擎代码；未改默认 backend（默认切换不在本任务授权内，Beta 灰度、Shadowsocks 先行裁定未变）；未推送仓库、未 git commit——三份测试与本记录均只留工作区，待主代理复核。
+
+## CI 复核（2026-12-31，run 52878956955）
+
+三份测试与本记录后经主代理提交为 `a2e80e1`，连同 G5 目标
+`176b155` 与切片交付报告 `c9bf73c` 于 2026-12-31 经用户批准
+推送。CI run **52878956955**（`c9bf73c`）**9/9 作业 success**，
+core 作业日志逐项核对如下（CI 为独立 runner，loadavg 起始
+1.01 1.41 0.65）：
+
+**G6（TestVMessRigPerfSentinelG6 PASS，2.12s）**
+
+| 项目 | 自研中位 | 对照中位 | 比值/劣化 | 判定 |
+|---|---|---|---|---|
+| 吞吐（32 MiB 回声，15 对） | 546.7 MiB/s | 730.4 MiB/s | 0.749（成对中位 0.731） | 达线 |
+| 延迟（64 B ping-pong，31 对） | 0.018 ms | 0.018 ms | 劣化 0.0% | 达线 |
+| TLS 建连（25 对） | 1.641 ms | 1.719 ms | 劣化 -4.5% | 达线 |
+
+与本机同量级（本机吞吐比 0.720 → CI 0.749；延迟 -1.8% →
+0.0%；TLS -8.0% → -4.5%），本机「三项达线、吞吐压线」结论
+经 CI 复核成立，不重判。
+
+**G7**：`TestVMessRigFallbackDrillG7` PASS（10.22s，全部子项
+含 legacy/zero/四传输出局/fp/错 UUID 钉节点）+
+`TestVMessG7InternalErrorNoBackendSwap` PASS——CI 真跑非跳过。
+
+**G4**：本机因无 v2ray 二进制 SKIP 的 `TestVMessRigG4Errors`
+在 CI 真跑 PASS（18.07s）；`TestVMessRigG1ServerA`、
+`TestVMessRigG4CorruptResponse`、`TestVMessRigTLS`、
+`TestVMessRigUDPEmission`、`TestVMessRigUDPRoundtrip`、
+`TestVMessRigPlane` 均 PASS。VMess 四 fuzz 目标
+（FuzzReadResponseStream / FuzzParseResponseHeader /
+FuzzReadUDPPackets / FuzzValidateConfig）种子语料在 CI 随
+`go test` 全过；规格 §4.5 的 CI 每目标短跑仍未落地（CI 现有
+短跑步仅覆盖 Shadowsocks 六目标各 30s），此缺口不变。
+既有 Shadowsocks / Trojan 台架在同轮 core 日志 0 FAIL，无
+回归。
