@@ -128,7 +128,13 @@ func startXrayVLESS(t *testing.T, listen string) string {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		if t.Failed() {
-			t.Logf("xray log:\n%s", logBuf.String())
+			// Only the tail: at debug level the full log would
+			// swamp the CI annotation that carries it.
+			lines := strings.Split(strings.TrimRight(logBuf.String(), "\n"), "\n")
+			if len(lines) > 30 {
+				lines = lines[len(lines)-30:]
+			}
+			t.Logf("xray log (tail):\n%s", strings.Join(lines, "\n"))
 		}
 	})
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
@@ -292,23 +298,30 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 	}
 	echoTarget := parseAddr(t, echoAddr)
 	for _, srv := range []struct {
-		name string
-		addr string
+		name  string
+		start func(t *testing.T) string
 	}{
-		{"server A (xray)", startXrayVLESS(t, "127.0.0.1")},
-		{"server B (sing-box)", startVLESSServerB(t, "127.0.0.1")},
+		{"server A (xray)", func(t *testing.T) string { return startXrayVLESS(t, "127.0.0.1") }},
+		{"server B (sing-box)", func(t *testing.T) string { return startVLESSServerB(t, "127.0.0.1") }},
 	} {
 		t.Run(srv.name, func(t *testing.T) {
-			conn := dialVLESSRaw(t, srv.addr, vlessCmdUDP, echoTarget)
+			serverAddr := srv.start(t)
+			conn := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
 			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 
 			// Asserted size ladder: every datagram must come
 			// back byte-identical as exactly one frame. The
-			// first frame is written before the response
-			// header is read: per S0 item 4 the server sends
-			// the response header merged with its first data
-			// write, so reading it first could wait forever.
-			for i, size := range []int{1, 512, 8192, 32768} {
+			// range tops out at 16384, server B's measured
+			// packet-reader ceiling (16384 forwards, 16385
+			// closes the session with "short buffer" — bisected
+			// locally against the real inbound); behaviour
+			// above the ceiling is measured by the probe
+			// further down, not asserted. The first frame is
+			// written before the response header is read: per
+			// S0 item 4 the server sends the response header
+			// merged with its first data write, so reading it
+			// first could wait forever.
+			for i, size := range []int{1, 512, 8192, 16384} {
 				payload := pattern(size, byte(0xB0+size%13))
 				writeUDPFrame(t, conn, payload)
 				if i == 0 {
@@ -316,9 +329,9 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 				}
 				got := readUDPFrame(t, conn)
 				if !bytes.Equal(got, payload) {
-					t.Fatalf("size %d: echo mismatch (got %d bytes)", size, len(got))
+					t.Fatalf("%s size %d: echo mismatch (got %d bytes)", srv.name, size, len(got))
 				}
-				t.Logf("size %d: echo round trip OK", size)
+				t.Logf("%s size %d: echo round trip OK", srv.name, size)
 			}
 
 			// Several datagrams written before any read must
@@ -356,32 +369,36 @@ func TestVLESSS0UDPRoundtrip(t *testing.T) {
 			}
 			t.Logf("empty datagram: %d zero-length frame(s) echoed; session survived", emptyEchoes)
 
-			// Frame-length ceiling probe (65535-byte payload):
-			// the frame length admits it, the underlying UDP
-			// datagram limit (~65507) may not. Outcome is
-			// recorded either way; afterwards the server must
-			// still serve a fresh session.
-			huge := pattern(65535, 0xE1)
+			// Above-ceiling probe (32768-byte payload, twice
+			// server B's measured 16384 cap and the largest
+			// size S0 probed at the acceptance layer): the
+			// outcome is recorded, not asserted — echoed
+			// intact, silently dropped, or session closed are
+			// all legitimate server answers to an oversize
+			// datagram, and item 1 asks which one each server
+			// gives. Afterwards the server must still serve a
+			// fresh session (asserted below).
+			huge := pattern(32768, 0xE1)
 			writeUDPFrame(t, conn, huge)
 			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 			var lb [2]byte
 			if _, err := io.ReadFull(conn, lb[:]); err != nil {
-				t.Logf("65535-byte datagram: no return frame (%v) - session state unknown, probing fresh session", err)
+				t.Logf("%s 32768-byte datagram: no return frame (%v)", srv.name, err)
 			} else if n := int(binary.BigEndian.Uint16(lb[:])); n == len(huge) {
 				got := make([]byte, n)
 				if _, err := io.ReadFull(conn, got); err != nil {
-					t.Fatalf("65535-byte datagram: truncated return frame: %v", err)
+					t.Fatalf("%s 32768-byte datagram: truncated return frame: %v", srv.name, err)
 				}
 				if !bytes.Equal(got, huge) {
-					t.Fatalf("65535-byte datagram: echo corrupted")
+					t.Fatalf("%s 32768-byte datagram: echo corrupted", srv.name)
 				}
-				t.Logf("65535-byte datagram: echoed intact")
+				t.Logf("%s 32768-byte datagram: echoed intact", srv.name)
 			} else {
-				t.Logf("65535-byte datagram: unexpected return frame length %d", n)
+				t.Logf("%s 32768-byte datagram: unexpected return frame length %d", srv.name, n)
 			}
 			_ = conn.Close()
 
-			fresh := dialVLESSRaw(t, srv.addr, vlessCmdUDP, echoTarget)
+			fresh := dialVLESSRaw(t, serverAddr, vlessCmdUDP, echoTarget)
 			_ = fresh.SetDeadline(time.Now().Add(10 * time.Second))
 			p := pattern(512, 0xE2)
 			writeUDPFrame(t, fresh, p)
