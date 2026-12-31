@@ -39,7 +39,7 @@
 | G4 错误样本·错 UUID | 错 UUID（末字节翻转，遵 S0 第 8 条选值规则）对 A/B 均无任何响应（读失败）；适配器测活好 UUID OK / 错 UUID 不 OK | ✅ 全过 |
 | G4 错误样本·fallbacks（一票否决） | 错 UUID + 服务端 A fallbacks 回落组：自研测活判**失败**（响应头严格校验拒绝回落站页面）；好 UUID 对同一 fallbacks 服务端仍 OK；对照组同一样本实测同判失败（日志取证：`OK=false`，经其出站的偶然版本校验挡住，与 S0 第 13 条一致——自研靠自家明文谓词、对照靠偶然，结论同、依据不同，如实并记） | ✅ 全过 |
 | G4 错误样本·响应篡改 | 台架伪造对端：版本字节改 1 → 引擎以版本错误拒绝；Addons 长度夸大（200 仅跟 3 B）→ 跳过失败、不交付；合法非空 Addons → 正确跳过、载荷完整交付 | ✅ 全过 |
-| UDP 往返（引擎腿） | 本机沙箱 UDP 回环探针失败（`udpEchoServer` 自探针读超时），`TestVLESSRigUDPRoundtrip` 响亮 SKIP；**待 CI**。注：原始字节口径的同一往返已由 S0 补测台架在 CI 闭环（A/B 阶梯、批量、空包，run 52898523233 等）；本腿证的是引擎分帧实现，须等 S1 推送后 CI 首跑关闭，不以 S0 证据冒充 | ⏭ 本地 SKIP，挂 CI |
+| UDP 往返（引擎腿） | 本机沙箱 UDP 回环探针失败（`udpEchoServer` 自探针读超时），`TestVLESSRigUDPRoundtrip` 响亮 SKIP；**CI 已关闭**：run 52912939222 的 core 证据 annotation 中 `--- PASS: TestVLESSRigUDPRoundtrip (0.06s)`，真跑非 SKIP（详 §8）。注：原始字节口径的同一往返已由 S0 补测台架在 CI 闭环（A/B 阶梯、批量、空包，run 52898523233 等）；本腿证的是引擎分帧实现，不以 S0 证据冒充 | ✅ CI 真跑 PASS |
 | Plane 集成 | 复合适配器 selfdev 档 StartNode（VLESS 节点）→ mixed 入站 SOCKS5 TCP 回声 8192 B | ✅ 全过 |
 
 全仓回归：`go vet ./...` 干净；`go test ./...`（无标签）除 killswitch 一条 netlink 环境失败外全过（见 §5）；diffrig 全套件本地跑批：VLESS 新腿如上表，SS/Trojan/VMess 既有腿在二进制缺失处响亮 skip（v2ray、ssserver 不在本机），无新增失败（唯一 FAIL 为 §5 的既有环境腿）。
@@ -72,7 +72,7 @@
 ## 6. 未做 / 待后续（不属本段宣称）
 
 - G5 模糊、G6 性能哨兵、G7 回退演练（VLESS 专项）：未跑，按规格 §7 的 S2/S3 节奏另行立项；默认化（auto 成为默认）更在其后，且排在 Shadowsocks/Trojan/VMess 默认化之后（规格 §3.3）。
-- CI 首跑：未做——本段提交未推送（等用户批准）。CI 首跑须重点核：引擎 UDP 往返腿（§3 挂账）、G1/G2/G4 全腿真跑、既有协议无回归。
+- CI 首跑：已做（用户 2026-12-31 批准推送），引擎 UDP 往返腿关闭、G1/G2/G4 全腿 CI 真跑、既有协议无回归，详 §8。
 - TUN / 系统代理形态下 VLESS 仍走 sing-box（规格 §3.2 既定），本段未改。
 - 真机实网证据：无（与前三切片同一缺口等级）。
 
@@ -83,3 +83,16 @@
 - 接线：`core/selfdev/{adapter,client}.go`、`core/selfdev/adapter_test.go`（VLESS 资格矩阵 19 条）
 - 台架：`core/selfdev/diffrig/vless_rig_test.go`
 - 文档：本记录（规格正文未动——S1 无实测修正需要回写，SNI 分歧登记在本记录 §2）
+
+## 8. CI 复核（2026-12-31 推送后补记）
+
+- **首跑**：run [52910245421](https://github.com/relavia/relavia/actions/runs/52910245421)（`381d946`，S1 本体）：**9/9 作业 success**（core / app / android / repro / spec / plugins / openvpn / openvpn3×2），零红灯。但该轮的公开证据通道（core 作业的 rig evidence annotation）只收 Trojan + VMess 裁决行，**VLESS 裁决行不在其中**——core 作业 success 只能推出 VLESS 台架「PASS 或 SKIP」，分不出引擎 UDP 腿到底真跑没跑。
+- **证据通道补口（非测试改动）**：提交 `5789528` 扩展 `scripts/ci-annotation.py` 的 trojan 模式，新增收录 `TestVLESSRig*` 与 `TestVLESSS0*` 顶层裁决行（PASS/FAIL/SKIP 一律收），标题更新为「Trojan + VMess + VLESS」。只改证据摘录，不动任何测试、断言与门禁（与 VMess 当年并入同一 annotation 的做法同例）。
+- **决定性一轮**：run [52912939222](https://github.com/relavia/relavia/actions/runs/52912939222)（`5789528`）：**9/9 作业 success**。core 证据 annotation 逐项列明（全 PASS、无一 SKIP）：
+  - **引擎 UDP 往返腿关闭**：`--- PASS: TestVLESSRigUDPRoundtrip (0.06s)`——真跑通过，非跳过。§3 挂账正式关闭，引擎口径的 UDP 证据自此独立成立（不再只靠 S0 原始字节口径）。
+  - G1：`TestVLESSRigG1ServerA (0.06s)`、`TestVLESSRigG1ServerB (0.01s)`、`TestVLESSRigG1TLS (0.40s)`；G2：`TestVLESSRigG2Wire (0.41s)`；G4：`TestVLESSRigG4Errors (0.13s)`、`TestVLESSRigG4CorruptResponse (2.00s)`；Plane：`TestVLESSRigPlane (0.00s)`——全 PASS。
+  - G3（26 条向量）：在 core 的无标签 `go test ./...` 步内随 `core/selfdev/vless` 包跑，两轮均随该步 PASS（annotation 的 gotest 模式只在失败时发证据，无消息即无失败）。
+  - S0 补测腿同轮复跑：`TestVLESSS0UDPRoundtripA (20.07s)`、`TestVLESSS0UDPRoundtripB (0.01s)`、`TestVLESSS0PlaintextNonLoopback (0.20s)` 全 PASS。
+  - **既有协议无回归**：Trojan 全套 PASS（G6 本轮吞吐比 1.040、G7、互通、错误样本、Plane、服务端侧）；VMess 全套 PASS（G6、G7、G1 A/B、G2、G4、TLS、UDP 发射/往返、Plane）；Shadowsocks 六个 fuzz 目标 CI 短跑在 core 的 fuzz 步内随作业 success。
+- 中间修复：无（两轮均首过；唯一改动是上面的证据摘录扩展，引擎、门线、默认后端零改动）。默认后端仍 sing-box。
+- 本回写提交推送后的一轮 CI 为最终确认轮，其编号与结果以仓库 Actions 为准（回写文档无法自记本轮，口径同 VMess 切片）。
