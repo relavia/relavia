@@ -71,6 +71,18 @@ func findXray(t *testing.T) string {
 // VLESS inbound (decryption none, raw tcp) and a freedom
 // outbound, listening on the given address ("127.0.0.1" for
 // the loopback legs, "0.0.0.0" for the non-loopback leg).
+//
+// The freedom outbound carries an explicit firewall allow
+// rule for loopback destinations: Xray v26's Direct/freedom
+// has a documented default safety policy (Project X docs,
+// Direct outbound page) under which traffic arriving from a
+// VLESS inbound is blocked toward private and reserved IP
+// ranges unless an allow rule matches. The first CI run of
+// this rig (run 52888719325) hit exactly that policy — the
+// server log read "target blocked by a firewall rule ...
+// blackholing connection" for the loopback echo target — so
+// the rig's test-only server allows loopback explicitly,
+// limited to the echo targets this rig dials.
 func startXrayVLESS(t *testing.T, listen string) string {
 	t.Helper()
 	bin := findXray(t)
@@ -85,7 +97,15 @@ func startXrayVLESS(t *testing.T, listen string) string {
 			},
 			"streamSettings": map[string]any{"network": "tcp"},
 		}},
-		"outbounds": []any{map[string]any{"protocol": "freedom"}},
+		"outbounds": []any{map[string]any{
+			"protocol": "freedom",
+			"settings": map[string]any{
+				"firewall": []any{map[string]any{
+					"action": "allow",
+					"ip":     []string{"127.0.0.0/8", "::1/128"},
+				}},
+			},
+		}},
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -116,11 +136,14 @@ func startXrayVLESS(t *testing.T, listen string) string {
 
 // startVLESSServerB starts server B: a sing-box VLESS inbound
 // with a direct outbound, listening on the given address.
+// The box logs at debug level (unlike the other rigs' error
+// level): this supplement rig's closing evidence is the CI
+// log, and server B's own session lines are part of it.
 func startVLESSServerB(t *testing.T, listen string) string {
 	t.Helper()
 	port := freePort(t)
 	startBox(t, map[string]any{
-		"log": map[string]any{"level": "error"},
+		"log": map[string]any{"level": "debug"},
 		"inbounds": []any{map[string]any{
 			"type": "vless", "tag": "vl-in",
 			"listen": listen, "listen_port": port,
