@@ -30,8 +30,16 @@ def main() -> int:
 
     if mode == "trojan":
         keep = []
+        priority = []
         for line in lines:
             stripped = line.strip()
+            # VLESS G6 median/verdict lines are the decisive numbers
+            # for the VLESS slice re-check; emit them first so the
+            # annotation truncation below can never bury them in
+            # the middle (observed on run 53229981874).
+            if re.search(r"G6 VLESS (throughput|latency|tls-connect) (median|verdict):", line):
+                priority.append(stripped)
+                continue
             # Top-level Trojan verdicts plus the UDP subtests: the
             # full verbose inventory exceeds annotation limits.
             if re.search(r"^--- (PASS|FAIL|SKIP): TestTrojanRig\w+ \(", stripped):
@@ -48,8 +56,6 @@ def main() -> int:
                 keep.append(stripped)
             elif re.search(r"^--- (PASS|FAIL|SKIP): TestVLESSS0\w+ \(", stripped):
                 keep.append(stripped)
-            elif re.search(r"G6 VLESS (throughput|latency|tls-connect) median:", line):
-                keep.append(stripped)
             elif re.search(
                 r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence|G6 (throughput|latency|tls-connect) median:|G6 latency raw)",
                 line,
@@ -64,6 +70,7 @@ def main() -> int:
                     contexts.extend(x.strip() for x in lines[max(0, i - 18) : i + 1])
                     contexts.append("--")
             keep = contexts + keep
+        keep = priority + keep
         title = "Selfdev differential rig evidence (Trojan + VMess + VLESS)"
         body = "\n".join(keep) or "No rig result lines found in log."
     elif mode == "gotest":
