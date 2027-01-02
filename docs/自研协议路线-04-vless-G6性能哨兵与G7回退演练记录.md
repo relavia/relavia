@@ -62,7 +62,7 @@ PolicyAuto + g7Comp（复用 Trojan/VMess 演练的 g7Logs/g7Comp，同包未重
 
 ## 环境限定
 
-- 本机 1.5 共享 CPU：G6 数字为本机回环量级，原始样本与 loadavg 已全量记入运行日志，跨机不可直接比；吞吐压线结论待 CI 独立 runner 复核。
+- 本机 1.5 共享 CPU：G6 数字为本机回环量级，原始样本与 loadavg 已全量记入运行日志，跨机不可直接比；吞吐压线结论待 CI 独立 runner 复核（复核结果见文末「CI 复核」节：CI 0.758，结论成立）。
 - 服务端 A（Xray v26.12.22）二进制在本机 `~/workspace/relavia-vless-s0/xray`，fallbacks 腿经 RELAVIA_XRAY 真跑；无该二进制的环境下该子项按既有口径大声跳过、在 CI 跑。
 
 ## 新增文件
@@ -75,3 +75,31 @@ PolicyAuto + g7Comp（复用 Trojan/VMess 演练的 g7Logs/g7Comp，同包未重
 未改引擎/策略代码；未改默认 backend（仍 sing-box，默认切换不在授权内）；未放宽任何门线或断言。
 
 运行日志：`~/workspace/relavia-vless-g5-fuzz/g6g7-run.log`（内部腿、G7 首跑+更正重跑、G6、回归全量输出）。
+
+## CI 复核（2027-01-02，用户批准推送后）
+
+推送链：`ed8cc92`（G5 目标）、`5fbf6c3`（本记录与 G6/G7 测试）、`3ac8f59`（切片交付报告）经用户 2027-01-02 批准推送。CI 三轮均 9/9 success、零红灯：
+
+| Run | 头 | 结果 |
+|---|---|---|
+| [53227801272](https://github.com/relavia/relavia/actions/runs/53227801272) | `3ac8f59` | 9/9 success（API 逐作业核） |
+| [53229981874](https://github.com/relavia/relavia/actions/runs/53229981874) | `6073595` | 9/9 success（API 逐作业核） |
+| [53231775031](https://github.com/relavia/relavia/actions/runs/53231775031) | `dcc5c85` | 9/9 success（API 逐作业核）；**决定性证据轮** |
+
+**G6 CI 实测**（run 53231775031，core 作业 rig 证据 annotation 优先块逐行；CI loadavg after 0.93 1.85 0.91）：
+
+| 项目 | 本机 | CI | 门线 | 判定 |
+|---|---|---|---|---|
+| 吞吐比 | 0.739（1048.0/1417.3，成对 0.735） | **0.758**（1316.6/1736.9，成对 0.774） | ≥0.70 | 达线 |
+| 延迟劣化 | 0.0%（0.049/0.049 ms） | **0.0%**（0.048/0.048 ms，成对 1.000） | ≤10% | 达线 |
+| TLS 建连劣化 | -1.6%（3.719/3.778 ms） | **-3.3%**（2.021/2.090 ms，成对 0.966） | ≤15% | 达线 |
+
+三项与本机同量级、全部达线：本机「达线但吞吐压线」结论经 CI 复核成立，不重判。压线性质如实保留：吞吐余量仍薄（0.758 对 0.70），后续代码变更须防该项回归。
+
+**G7 CI 真跑**（run 53231775031 annotation 逐项）：`TestVLESSRigFallbackDrillG7` 全部子项 PASS、无一 SKIP——flow 四组合、reality、传输四形、fp、错 UUID 无 fallbacks（0.02s）与**有 fallbacks（0.07s，CI 装有 Xray v26.12.22 二进制，该腿真跑非跳过）**、encryption 双侧拒绝（0.00s）；`TestVLESSG7InternalErrorNoBackendSwap` PASS（0.00s）。
+
+**G5 种子语料**：core 作业 Test 步（`go test -v ./...`）在三轮均通过，四目标种子语料随 `go test` 全过（只证语料不漂移；CI 每目标短跑仍未落地，缺口不变，见交付报告 §5/§6）。
+
+**既有协议无回归**：同轮 annotation 中 Trojan 全套（G6 吞吐比 0.989、G7、互通、Plane 等）与 VMess 全套（G6、G7、G1/G2/G4、TLS、UDP 发射/往返）均 PASS，Shadowsocks fuzz 短跑随 core 作业 success。
+
+**证据通道补口（仅摘录，两笔）**：首轮 run 53227801272 的 rig 证据 annotation 未收 VLESS G6 数字行（摘录正则只匹配 Trojan/VMess 的 `G6 … median:` 格式，VLESS 为 `G6 VLESS … median:`），且 G7 子项裁决未收；`6073595` 补收 VLESS G7 子项与内部错误测试裁决行后，run 53229981874 又证数字行被 annotation 中段截断埋掉；`dcc5c85` 再把 VLESS G6 median/verdict 行改为优先块置顶，run 53231775031 方逐项列明。两笔只改 `scripts/ci-annotation.py` 的摘录，不动任何测试、断言、门线；引擎与默认后端零改动。中段一度 GitHub 未认证 API 撞共享出口 IP 限额，证据改经 Actions 网页 annotation 与 badge 通道获取，作业级结论最终经 API 逐项核实。
