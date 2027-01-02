@@ -83,6 +83,46 @@ jobs:
           else
             echo "could not bind public-form alias; item 10 leg falls back to the interface address"
           fi
+      - name: Install hysteria (QUIC family S0 supplement server A)
+        # Pinned to app/v2.14.2, the version locked by the
+        # QUIC family route S0 verification (item 7); the
+        # binary SHA2-256 matches the value recorded there.
+        # Test peer only: not linked into or distributed with
+        # the product.
+        run: |
+          curl -fsSL -o /tmp/hysteria https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.2/hysteria-linux-amd64
+          echo "32c9acba1ac1f4b86b1d9b89934a0748064226cab228f06e351db62561f4d359  /tmp/hysteria" | sha256sum -c -
+          chmod +x /tmp/hysteria
+          echo "RELAVIA_HYSTERIA=/tmp/hysteria" >> "$GITHUB_ENV"
+      - name: Install tuic-server (QUIC family S0 supplement server A)
+        # Pinned to Itsusinn/tuic v2.5.1, the version locked
+        # by the QUIC family route S0 verification (item 13,
+        # GPL-3.0, test peer only, same isolation as
+        # trojan-go). The binary SHA2-256 matches the value
+        # recorded there.
+        run: |
+          curl -fsSL -o /tmp/tuic-server https://github.com/Itsusinn/tuic/releases/download/v2.5.1/tuic-server-x86_64-linux
+          echo "e2ac3eda63444183012e7d882f6d6254a395d9e7783878491ecd2e990b8fa672  /tmp/tuic-server" | sha256sum -c -
+          chmod +x /tmp/tuic-server
+          echo "RELAVIA_TUIC_SERVER=/tmp/tuic-server" >> "$GITHUB_ENV"
+      - name: QUIC family S0 supplement (Hysteria2 + TUIC closing legs)
+        # The supplement rig is its own Go module
+        # (core/selfdev/quics0) so the upstream quic-go
+        # dependency stays out of the product module graph
+        # until the S0.5 introduction. Its verdict lines and
+        # QUICS0-EVIDENCE lines are the closing evidence for
+        # the S0 items the local sandbox could not run (UDP
+        # is blocked there); this step is the gate for that
+        # module.
+        timeout-minutes: 45
+        working-directory: core/selfdev/quics0
+        run: |
+          set +e
+          set -o pipefail
+          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 40m -v ./... 2>&1 | tee /tmp/quics0.log
+          rc=${PIPESTATUS[0]}
+          python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0.log "$rc"
+          exit "$rc"
       - name: VLESS S0 supplement (focused evidence run)
         # Evidence-first duplicate of the VLESS S0 UDP
         # roundtrip test inside the full rig step below: the

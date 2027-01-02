@@ -73,6 +73,25 @@ def main() -> int:
         keep = priority + keep
         title = "Selfdev differential rig evidence (Trojan + VMess + VLESS)"
         body = "\n".join(keep) or "No rig result lines found in log."
+    elif mode == "quics0":
+        keep = []
+        for line in lines:
+            stripped = line.strip()
+            if re.search(r"^--- (PASS|FAIL|SKIP): TestQUICS0\w+ \(", stripped):
+                keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestQUICS0\w+/", stripped):
+                keep.append(stripped)
+            elif "QUICS0-EVIDENCE:" in line:
+                keep.append(stripped)
+        if rc != 0:
+            contexts = []
+            for i, line in enumerate(lines):
+                if re.search(r"^--- FAIL", line.strip()) or "panic:" in line:
+                    contexts.extend(x.strip() for x in lines[max(0, i - 18) : i + 1])
+                    contexts.append("--")
+            keep = contexts + keep
+        title = "QUIC family S0 supplement evidence (Hysteria2 + TUIC)"
+        body = "\n".join(keep) or "No QUICS0 result lines found in log."
     elif mode == "gotest":
         if rc == 0:
             return 0
