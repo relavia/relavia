@@ -140,10 +140,10 @@ TestPinDialects）与 rig pin-forms 腿双覆盖。
 |---|---|---|
 | 向量（§6） | ✅ 通过 | 26/26 三重核对（§2） |
 | 单元（引擎/基础层/接线） | ✅ 通过 | hysteria2、quicbase、selfdev 三包全绿；资格矩阵 12 例 |
-| G1 互通 | ⏸ SKIP 待 CI | rig 全矩阵已写（A/B × plain/obfs × 自研/对照；TCP 100B/64KiB/1MiB + 域名目标；UDP 100/1000/3000/20000 分片梯），本机 UDP 封锁经探针响亮 SKIP |
-| G2 终止层 | ⏸ 部分待 CI | 结果层：TCPResponse Error 表面化腿（tcp-to-closed-target）已写入 rig 待 CI；结构层即向量集（已过） |
-| G3 结构层 | ⚠️ 降级登记 | 两服务端均无字节计数仪表，终止字节层无从对照——rig 以显式 SKIP 测试留痕（TestHy2RigG3StructuralDegraded），不虚构仪表 |
-| G4 负例 | ⏸ SKIP 待 CI | 全腿已写：错认证 A（断言 404 形态）/B、masquerade 200 判失败、证书组（链验证唯一放行、过期/错宿主/无根拒绝、allowInsecure 唯一放行组）、pin 组（两方言对值过、错值拒、跨方言拒）、obfs 错密码（超时型失败）、UDP 关节点拒绝 |
+| G1 互通 | ✅ CI 真跑通过 | rig 全矩阵已写（A/B × plain/obfs × 自研/对照；TCP 100B/64KiB/1MiB + 域名目标；UDP 等值梯 100/1000/3000，超 A 上限的大包为定性腿，见 §11），本机 UDP 封锁经探针响亮 SKIP；CI 复核见 §11 |
+| G2 终止层 | ✅ CI 真跑通过 | 结果层：TCPResponse Error 表面化腿（tcp-to-closed-target-errors）CI PASS；结构层即向量集（已过） |
+| G3 结构层 | ⚠️ 降级登记（CI 同 SKIP） | 两服务端均无字节计数仪表，终止字节层无从对照——rig 以显式 SKIP 测试留痕（TestHy2RigG3StructuralDegraded），CI 同为 SKIP，不虚构仪表 |
+| G4 负例 | ✅ CI 真跑通过 | 全腿 CI PASS：错认证 A（断言 404 形态）/B、masquerade 200 判失败、证书组（链验证唯一放行、过期/错宿主/无根拒绝、allowInsecure 唯一放行组）、pin 组（两方言对值过、错值拒、跨方言拒）、obfs 错密码（超时型失败）、UDP 关节点拒绝 |
 | 构建门 | ✅ 通过 | go build ./... / go vet ./... 全绿；core 全量测试 14 包 ok，唯一 FAIL 为 killswitch 净链接权限（沙箱环境问题， pristine 树同败，已核非回归）；diffrig 带标签全量通过（45s，含既有四协议腿无回归） |
 
 ## 8. 体积与模块图（S0 第 1 条 S0.5 处置）
@@ -165,14 +165,15 @@ quicbase、hysteria2、selfdev 三包均通过；gomobile/libbox 全量
 如实标注待应用构建线复核——S0 第 1 条的 Android 子项因此仍
 记半核实，关闭点在应用构建线。
 
-## 9. 待 CI 腿清单（明确挂账）
+## 9. 待 CI 腿清单（已全部关闭，见 §11）
 
 1. G1 全矩阵（A/B × plain/obfs × 自研/对照，TCP + UDP 梯）。
 2. G2 结果层腿（tcp-to-closed-target-errors）。
 3. G4 全部子腿（404 形态断言、masquerade 200、证书组、
    pin 组、obfs 错密码、wrong-auth-B）。
 4. B-ceiling-characterisation（5000 字节定性腿，只记形态
-   不设等值门）。
+   不设等值门）；A 侧同型定性腿（20000 字节）在 CI 首轮
+   后补入，见 §11。
 5. CI 侧 quics0 证据步不受影响；本切片 rig 与 S0 台架并存。
 
 ## 10. 挂账（转后续门/切片）
@@ -182,6 +183,72 @@ quicbase、hysteria2、selfdev 三包均通过；gomobile/libbox 全量
 - 服务端 Hysteria-UDP=false 的 rig 腿未建：官方服务端无简单
   关 UDP 开关形态，引擎拒绝逻辑已由单元层覆盖（DialUDP 的
   udpOK 判读在认证应答上），服务端侧实测腿待有可关形态时补。
-- Android 全量构建复核（§8）。
+- Android 全量构建复核（§8）——已由 CI android 作业
+  success 关闭构建面，见 §11。
 - TUIC 第二刀复用 quicbase 时，pin 方言与基础层空闲口径
   直接继承本记录 §3/§5。
+
+## 11. CI 复核（2027-01-02）
+
+首轮 run 53254832262（提交 3e2fb81）：9 作业中 5 成功、
+4 失败，两类根因，均已真修：
+
+1. **app 模块缺 quic-go 求和条目**（app/android/repro 三
+   作业同因）：自研 hysteria2 引入上游
+   `github.com/quic-go/quic-go v0.61.0` 后，app 模块（replace
+   本地 core）的 go.mod 缺该 require 行、go.sum 缺两条哈希，
+   构建报 missing go.sum entry。修复提交 26bfcb4：仅补该
+   require 行与两条哈希（与 core/go.sum 逐字一致）；本机以
+   CI 同口径验证（app build/vet、全量 test 带
+   -checklinkname=0、Windows 带标签交叉构建）全过。注：全量
+   `go mod tidy` 因 gopkg.in/check.v1 不在本机缓存无法离线
+   完成，`tidy -e` 会顺带改动无关条目（check.v1 版本、
+   x/image 标记），故弃用，改为 -mod=mod 构建驱动的最小
+   补齐，diff 仅限 quic-go 两处。
+2. **G1 的 A 侧 20000 字节等值腿超时**（core 作业）：
+   TestHy2RigInteropUDP/A 在 read 20000 处 i/o timeout。
+   该期望与 S0 第 8 条实测的服务端 A 属性冲突——A 单包
+   上限 (4064, 4072]、超限静默丢弃，任何客户端都不可能
+   经 A 等值往返 20000 字节；同轮 100/1000/3000 三档与
+   TCP 全矩阵均 PASS，引擎分片/重组在上限内工作正常，
+   非引擎缺陷。修复提交 dc4cfa7：A 等值梯封顶 3000（与
+   其余各腿一致），20000 字节改为定性腿
+   A-ceiling-characterisation，与既有 B-ceiling 腿同型：
+   只记形态（全回/截断前缀/丢失），断言仅「绝不损坏」。
+   引擎代码、门线、对引擎行为的断言均未动。同一提交把
+   TestHy2Rig 裁决行并入 rig 证据 annotation（此前只能靠
+   失败上下文片段判读），rig 模式预算 3600→8000。
+
+决定性轮 run 53256262659（提交 dc4cfa7）：**9/9 作业
+success**。core 证据 annotation 逐项列明（PASS/SKIP 可分）：
+
+- G1 TCP：TestHy2RigInteropTCP PASS，A-plain / A-obfs /
+  B-plain / B-obfs 四变体全 PASS。
+- G1 UDP：TestHy2RigInteropUDP PASS，A / A-obfs / B /
+  control-A 全 PASS；A-ceiling-characterisation PASS
+  （耗时 8.40s，与 8s 读截止吻合，形态为丢失，与 S0 的
+  A 超限静默丢弃一致；该腿的 HY2-EVIDENCE 日志行本身不
+  在 annotation 摘录内，此处形态判断依据耗时与 PASS
+  裁决）；B-ceiling-characterisation PASS（首轮证据行
+  记录其形态为 4096 字节截断前缀回送）。
+- G2 结果层：tcp-to-closed-target-errors PASS（在
+  G4Negatives 子腿内）。
+- G3：TestHy2RigG3StructuralDegraded SKIP——按规格降级
+  登记的预期形态，不计失败。
+- G4：TestHy2RigG4Negatives 8 子腿全 PASS（wrong-auth-A
+  404 形态、masquerade-200、wrong-auth-B、cert-forms、
+  pin-forms、obfs-wrong-password、tcp-to-closed-target-
+  errors、udp-disabled-node-refused）。
+- 既有协议无回归：Trojan 全套 PASS（G6 吞吐比 0.971）；
+  VLESS G7 PASS；VLESS G6 两轮样本如实并记——首轮
+  0.614（门下，规格口径只记不判负）、决定性轮 0.740
+  PASS，压线波动与既往记录同性质；VMess 裁决行未出现
+  在本次 annotation 摘录内（摘录经头尾截断），但 rig 步
+  退出码为 success，覆盖 ./selfdev/... 全量。
+- §8 的 Android 子项：CI android 作业（libbox AAR +
+  merged APK + gio logic APK）success，构建面复核就此
+  关闭；S0 第 1 条余下仅产品体积差实测（已在 §8 本机
+  同口径量得 +0.36%）。
+
+G5 长时 fuzz、G6、G7 仍按 §10 挂账，待主线按体例启动。
+默认后端未动（sing-box）。
