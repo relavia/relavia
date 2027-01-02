@@ -212,11 +212,19 @@ func (p *hy2Probe) auth(t *testing.T, auth string) (int, http.Header) {
 // an echo round trip of payload.
 func (p *hy2Probe) tcpEcho(t *testing.T, target string, payload []byte) {
 	t.Helper()
+	if err := p.tcpEchoErr(target, payload); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tcpEchoErr is tcpEcho without the testing.T fatal path,
+// for keep-alive use inside longer legs.
+func (p *hy2Probe) tcpEchoErr(target string, payload []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	str, err := p.conn.OpenStreamSync(ctx)
 	if err != nil {
-		t.Fatalf("open tcp stream: %v", err)
+		return fmt.Errorf("open tcp stream: %w", err)
 	}
 	defer str.Close()
 	var req []byte
@@ -225,44 +233,45 @@ func (p *hy2Probe) tcpEcho(t *testing.T, target string, payload []byte) {
 	req = append(req, target...)
 	req = quicvarint.Append(req, 0) // no padding
 	if _, err := str.Write(req); err != nil {
-		t.Fatalf("write TCPRequest: %v", err)
+		return fmt.Errorf("write TCPRequest: %w", err)
 	}
 	_ = str.SetReadDeadline(time.Now().Add(15 * time.Second))
 	br := &streamReader{s: str}
 	status, err := br.ReadByte()
 	if err != nil {
-		t.Fatalf("read TCPResponse status: %v", err)
+		return fmt.Errorf("read TCPResponse status: %w", err)
 	}
 	if status != 0x00 {
 		msgLen, _ := quicvarint.Read(br)
 		msg := make([]byte, msgLen)
 		_, _ = io.ReadFull(br, msg)
-		t.Fatalf("TCPResponse status = %#x (%s)", status, msg)
+		return fmt.Errorf("TCPResponse status = %#x (%s)", status, msg)
 	}
 	msgLen, err := quicvarint.Read(br)
 	if err != nil {
-		t.Fatalf("read TCPResponse msg len: %v", err)
+		return fmt.Errorf("read TCPResponse msg len: %w", err)
 	}
 	if _, err := io.CopyN(io.Discard, br, int64(msgLen)); err != nil {
-		t.Fatalf("skip TCPResponse msg: %v", err)
+		return fmt.Errorf("skip TCPResponse msg: %w", err)
 	}
 	padLen, err := quicvarint.Read(br)
 	if err != nil {
-		t.Fatalf("read TCPResponse pad len: %v", err)
+		return fmt.Errorf("read TCPResponse pad len: %w", err)
 	}
 	if _, err := io.CopyN(io.Discard, br, int64(padLen)); err != nil {
-		t.Fatalf("skip TCPResponse padding: %v", err)
+		return fmt.Errorf("skip TCPResponse padding: %w", err)
 	}
 	if _, err := str.Write(payload); err != nil {
-		t.Fatalf("write payload: %v", err)
+		return fmt.Errorf("write payload: %w", err)
 	}
 	got := make([]byte, len(payload))
 	if _, err := io.ReadFull(br, got); err != nil {
-		t.Fatalf("read echo: %v", err)
+		return fmt.Errorf("read echo: %w", err)
 	}
 	if !bytes.Equal(got, payload) {
-		t.Fatalf("tcp echo mismatch (%d bytes)", len(payload))
+		return fmt.Errorf("tcp echo mismatch (%d bytes)", len(payload))
 	}
+	return nil
 }
 
 // --- UDP over UDPMessage ------------------------------------------------------
@@ -664,7 +673,7 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 			// round-trip whole ends the ladder and,
 			// together with the largest whole return,
 			// brackets the ceiling.
-			for _, size := range []int{2000, 4000, 4032, 4064, 4080, 4095, 4096, 4100, 6000, 8000, 16000, 32000, 60000} {
+			for _, size := range []int{2000, 4000, 4032, 4064, 4072, 4080, 4095, 4096, 4100, 6000, 8000, 16000, 32000, 60000} {
 				pkt++
 				payload := pattern(size, byte(0x50+size%13))
 				if err := probe.sendUDP(session, pkt, echoAddr, payload, 900); err != nil {
@@ -695,10 +704,37 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 			// (past the common 60s session timeout), a
 			// new packet on the same session id reveals
 			// whether the mapping survived (same source)
-			// or was recycled (new source).
+			// or was recycled (new source). The QUIC
+			// connection itself is kept alive with a
+			// small TCP echo every 10s: left silent,
+			// server A drops the whole connection at
+			// ~31s idle (its log: "timeout: no recent
+			// network activity", round 8), which would
+			// confound the session question with a
+			// transport one. The keep-alive touches
+			// only TCP streams, never the UDP session.
 			before := echo.sources()
 			t.Logf("QUICS0-EVIDENCE: hy2 %s session sources before idle: %v", srv.name, before)
+			tcpEchoAddr := startTCPEchoOn(t, echoHost)
+			stopKA := make(chan struct{})
+			kaDone := make(chan struct{})
+			go func() {
+				defer close(kaDone)
+				for {
+					select {
+					case <-stopKA:
+						return
+					case <-time.After(10 * time.Second):
+					}
+					if err := probe.tcpEchoErr(tcpEchoAddr, pattern(64, 0x6B)); err != nil {
+						t.Logf("QUICS0-EVIDENCE: hy2 %s idle keep-alive failed: %v", srv.name, err)
+						return
+					}
+				}
+			}()
 			time.Sleep(70 * time.Second)
+			close(stopKA)
+			<-kaDone
 			pkt++
 			payload := pattern(300, 0x7A)
 			if err := probe.sendUDP(session, pkt, echoAddr, payload, 0); err != nil {
