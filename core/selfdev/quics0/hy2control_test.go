@@ -203,23 +203,13 @@ func TestQUICS0ControlAuthHeaders(t *testing.T) {
 	acceptLoop(t, ln, cap, serveHy2Recording(t, rec))
 	_, port := splitAddr(t, addr)
 	mixed := startControlClient(t, hy2Outbound("127.0.0.1", port, map[string]any{"insecure": true}, nil))
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Logf("QUICS0-EVIDENCE: hy2 control /auth status 200: connect failed as required (%v)", r)
-			}
-		}()
-		conn := socks5Connect(t, mixed, echo)
-		_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
-		_, err := conn.Write(pattern(64, 0x73))
-		buf := make([]byte, 64)
-		_, rerr := io.ReadFull(conn, buf)
-		_ = conn.Close()
-		if err == nil && rerr == nil {
-			t.Fatal("status 200 was accepted as auth success (echo round trip completed)")
-		}
-		t.Logf("QUICS0-EVIDENCE: hy2 control /auth status 200: relay failed as required (write err=%v read err=%v)", err, rerr)
-	}()
+	// echoOnce is the non-fatal path: the control group's
+	// own log line for this leg reads "authentication
+	// failed, status code: 200", which is the verdict.
+	if echoOnce(t, mixed, echo) {
+		t.Fatal("status 200 was accepted as auth success (echo round trip completed)")
+	}
+	t.Logf("QUICS0-EVIDENCE: hy2 control /auth status 200: relay failed as required")
 }
 
 // --- item 10: server_ports hopping -------------------------------------------------
