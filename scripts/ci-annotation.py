@@ -56,6 +56,10 @@ def main() -> int:
                 keep.append(stripped)
             elif re.search(r"^--- (PASS|FAIL|SKIP): TestVLESSS0\w+ \(", stripped):
                 keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestHy2Rig\w+ \(", stripped):
+                keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestHy2Rig\w+/", stripped):
+                keep.append(stripped)
             elif re.search(
                 r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence|G6 (throughput|latency|tls-connect) median:|G6 latency raw)",
                 line,
@@ -71,7 +75,7 @@ def main() -> int:
                     contexts.append("--")
             keep = contexts + keep
         keep = priority + keep
-        title = "Selfdev differential rig evidence (Trojan + VMess + VLESS)"
+        title = "Selfdev differential rig evidence (Trojan + VMess + VLESS + Hysteria2)"
         body = "\n".join(keep) or "No rig result lines found in log."
     elif mode == "quics0":
         keep = []
@@ -117,8 +121,10 @@ def main() -> int:
     # Stay comfortably below annotation limits while retaining the
     # beginning (test inventory) and end (verdict/failure). The
     # quics0 mode carries a whole protocol family's closing
-    # evidence per step, so it gets a larger budget.
-    limit = 20000 if mode == "quics0" else 3600
+    # evidence per step, so it gets a larger budget. The trojan
+    # (rig) mode budget grew when the Hysteria2 rig inventory
+    # joined it; still well below the quics0 budget.
+    limit = 20000 if mode == "quics0" else 8000
     if len(body) > limit:
         head = limit // 2
         body = body[:head] + "\n... [annotation truncated] ...\n" + body[-(limit - head - 40):]

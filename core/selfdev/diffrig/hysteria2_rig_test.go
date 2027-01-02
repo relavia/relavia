@@ -287,7 +287,39 @@ func TestHy2RigInteropUDP(t *testing.T) {
 
 	t.Run("A", func(t *testing.T) {
 		serverAddr := startHy2ServerA(t, certs, hy2RigAuth, "")
-		run(t, serverAddr, hy2RigClient(t, certs, nil), []int{100, 1000, 3000, 20000})
+		run(t, serverAddr, hy2RigClient(t, certs, nil), []int{100, 1000, 3000})
+	})
+	// Server A's measured single-packet ceiling is
+	// (4064, 4072] with silent drop above it (S0 item 8,
+	// re-measured by the CI round of run 53254832262 where
+	// the original 20000-byte equality leg timed out on
+	// read): a 20000-byte datagram via A is a
+	// characterisation leg, not an equality leg - the
+	// outcome must be one of the honest forms (full echo,
+	// a truncated prefix, or loss), never corruption.
+	t.Run("A-ceiling-characterisation", func(t *testing.T) {
+		serverAddr := startHy2ServerA(t, certs, hy2RigAuth, "")
+		client := hy2RigClient(t, certs, nil)
+		pc, err := client.DialUDP(ctx, serverAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pc.Close()
+		_ = pc.SetDeadline(time.Now().Add(8 * time.Second))
+		payload := pattern(20000, 0x5A)
+		if _, err := pc.WriteTo(payload, echoTarget); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		buf := make([]byte, 64*1024)
+		n, _, err := pc.ReadFrom(buf)
+		if err != nil {
+			t.Logf("HY2-EVIDENCE: A 20000-byte datagram: lost (%v) - consistent with the S0 measured A ceiling (4064, 4072] silent drop", err)
+			return
+		}
+		if !bytes.Equal(buf[:n], payload[:n]) {
+			t.Fatalf("A 20000-byte datagram: corrupted bytes, not a clean prefix (n=%d)", n)
+		}
+		t.Logf("HY2-EVIDENCE: A 20000-byte datagram: %d bytes back (full=%v)", n, n == len(payload))
 	})
 	t.Run("A-obfs", func(t *testing.T) {
 		serverAddr := startHy2ServerA(t, certs, hy2RigAuth, hy2ObfsYAML)
