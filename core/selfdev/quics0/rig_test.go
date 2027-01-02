@@ -666,10 +666,12 @@ func runCmd(t *testing.T, bin string, args ...string) {
 		if t.Failed() {
 			s := out.String()
 			lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-			if len(lines) > 40 {
-				lines = lines[len(lines)-40:]
+			if len(lines) > 12 {
+				lines = lines[len(lines)-12:]
 			}
-			t.Logf("server %s output (tail):\n%s", filepath.Base(bin), strings.Join(lines, "\n"))
+			for _, ln := range lines {
+				t.Logf("QUICS0-EVIDENCE: srv %s| %s", filepath.Base(bin), ln)
+			}
 		}
 	})
 	// Give the process a moment to bind; the legs themselves

@@ -94,19 +94,33 @@ func startTuicB(t *testing.T, cert testCert) string {
 
 func dialTuic(t *testing.T, serverAddr string) *quic.Conn {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tlsConf := &tls.Config{
-		InsecureSkipVerify: true,
-		ServerName:         "localhost",
-		NextProtos:         []string{"h3"},
+	// ALPN is itself part of the baseline under test:
+	// server A is configured with alpn ["h3"], while the
+	// sing-box inbound selects no ALPN at all (first CI
+	// run: "server did not select an ALPN protocol" from
+	// the TLS layer when the probe offered h3). Try h3
+	// first, then no ALPN, and log which form the server
+	// took.
+	var lastErr error
+	for _, protos := range [][]string{{"h3"}, nil} {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		tlsConf := &tls.Config{
+			InsecureSkipVerify: true,
+			ServerName:         "localhost",
+			NextProtos:         protos,
+		}
+		conn, err := quic.DialAddr(ctx, serverAddr, tlsConf, &quic.Config{EnableDatagrams: true, MaxIdleTimeout: 60 * time.Second})
+		cancel()
+		if err == nil {
+			t.Logf("QUICS0-EVIDENCE: tuic probe dial %s ok with ALPN offered=%v negotiated=%q", serverAddr, protos, conn.ConnectionState().TLS.NegotiatedProtocol)
+			t.Cleanup(func() { _ = conn.CloseWithError(0, "probe done") })
+			return conn
+		}
+		lastErr = err
+		t.Logf("tuic probe dial %s with ALPN %v failed: %v", serverAddr, protos, err)
 	}
-	conn, err := quic.DialAddr(ctx, serverAddr, tlsConf, &quic.Config{EnableDatagrams: true, MaxIdleTimeout: 60 * time.Second})
-	if err != nil {
-		t.Fatalf("tuic probe dial %s: %v", serverAddr, err)
-	}
-	t.Cleanup(func() { _ = conn.CloseWithError(0, "probe done") })
-	return conn
+	t.Fatalf("tuic probe dial %s: %v", serverAddr, lastErr)
+	return nil
 }
 
 // tokenFor exports the TUIC token under one label candidate:
@@ -201,7 +215,19 @@ func TestQUICS0TUICToken(t *testing.T) {
 			token = tokenFor(t, conn, labelMode, password)
 		}
 		tuicSendAuth(t, conn, tuicUUIDBytes(t), token)
-		return tuicConnectEcho(conn, echo, 9*time.Second)
+		// Authenticate and Connect travel on independent
+		// streams; give the server a beat to process the
+		// authentication before the first Connect, and
+		// retry the Connect once on a fresh stream (a
+		// stream refused in the auth race says nothing
+		// about the token form).
+		time.Sleep(300 * time.Millisecond)
+		err := tuicConnectEcho(conn, echo, 9*time.Second)
+		if err != nil {
+			time.Sleep(300 * time.Millisecond)
+			err = tuicConnectEcho(conn, echo, 9*time.Second)
+		}
+		return err
 	}
 
 	// Server A exclusion, in the S0 report's A->B->C order.
@@ -491,10 +517,17 @@ func TestQUICS0TUICFailureTiming(t *testing.T) {
 		{"B-singbox", startTuicB(t, cert)},
 	}
 	measure := func(serverAddr string, uuid []byte, password string) (time.Duration, string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		tlsConf := &tls.Config{InsecureSkipVerify: true, ServerName: "localhost", NextProtos: []string{"h3"}}
-		conn, err := quic.DialAddr(ctx, serverAddr, tlsConf, &quic.Config{EnableDatagrams: true})
+		var conn *quic.Conn
+		var err error
+		for _, protos := range [][]string{{"h3"}, nil} {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			tlsConf := &tls.Config{InsecureSkipVerify: true, ServerName: "localhost", NextProtos: protos}
+			conn, err = quic.DialAddr(ctx, serverAddr, tlsConf, &quic.Config{EnableDatagrams: true})
+			cancel()
+			if err == nil {
+				break
+			}
+		}
 		if err != nil {
 			return 0, fmt.Sprintf("dial failed: %v", err)
 		}

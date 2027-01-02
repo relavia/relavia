@@ -99,10 +99,12 @@ func recordingListener(t *testing.T, cert testCert) (net.Addr, *capture, *quic.L
 		cap.mu.Unlock()
 		conf := base.Clone()
 		conf.GetConfigForClient = nil
+		// Echo exactly what the client offered. Forcing a
+		// protocol the client never offered (e.g. "h3" for
+		// the TUIC control group, which offers none) makes
+		// the peer abort the handshake - measured on the
+		// first CI run of this rig.
 		conf.NextProtos = hello.SupportedProtos
-		if len(conf.NextProtos) == 0 {
-			conf.NextProtos = []string{"h3"}
-		}
 		return conf, nil
 	}
 	ln, err := quic.ListenAddr("127.0.0.1:0", base, &quic.Config{EnableDatagrams: true})
@@ -278,6 +280,11 @@ func (r *hy2Recording) answerAuth(t *testing.T, str *quic.Stream) bool {
 			t.Logf("hy2 recording: write auth response: %v", err)
 			return false
 		}
+		// The response ends with the stream's send side,
+		// like a real HTTP/3 response; leaving it open
+		// leaves the client's RoundTrip waiting for more
+		// (first CI run: the control group's relay reset).
+		_ = str.Close()
 		return true
 	}
 }
@@ -322,10 +329,10 @@ func (r *hy2Recording) serveTCPProxy(t *testing.T, str *quic.Stream) {
 	_, _ = io.Copy(str, br)
 }
 
-// streamReader adapts a quic.Stream to a buffered byte
-// reader for quicvarint.Read (which needs io.ByteReader).
+// streamReader adapts a stream to a buffered byte reader
+// for quicvarint.Read (which needs io.ByteReader).
 type streamReader struct {
-	s   *quic.Stream
+	s   io.Reader
 	buf [1]byte
 }
 
@@ -443,41 +450,103 @@ func serveTuicRecording(t *testing.T, r *tuicRecording) func(*quic.Conn) {
 }
 
 func (r *tuicRecording) handleUniStream(t *testing.T, conn *quic.Conn, s *quic.ReceiveStream) {
-	_ = s.SetReadDeadline(time.Now().Add(15 * time.Second))
-	data, err := io.ReadAll(s)
-	if err != nil || len(data) < 2 {
+	// Commands are parsed incrementally: a sender may keep
+	// a stream open (the control group does not close its
+	// Packet streams promptly), so reading to EOF before
+	// parsing would stall every command until the read
+	// deadline - the first CI run's relay-form failure.
+	_ = s.SetReadDeadline(time.Now().Add(30 * time.Second))
+	br := &streamReader{s: s}
+	head := make([]byte, 2)
+	if _, err := io.ReadFull(br, head); err != nil {
 		return
 	}
-	if data[0] != 0x05 {
-		t.Logf("tuic recording: uni stream ver = %#x", data[0])
+	if head[0] != 0x05 {
+		t.Logf("tuic recording: uni stream ver = %#x", head[0])
 		return
 	}
-	switch data[1] {
+	switch head[1] {
 	case 0x00: // Authenticate: UUID(16) + TOKEN(32)
-		if len(data) != 50 {
-			t.Logf("tuic recording: auth length = %d, want 50", len(data))
+		body := make([]byte, 48)
+		if _, err := io.ReadFull(br, body); err != nil {
+			t.Logf("tuic recording: auth body: %v", err)
 			return
 		}
 		r.mu.Lock()
 		r.auths = append(r.auths, tuicAuthRecord{
 			At:    time.Since(r.start),
-			UUID:  fmt.Sprintf("%x", data[2:18]),
-			Token: fmt.Sprintf("%x", data[18:50]),
+			UUID:  fmt.Sprintf("%x", body[0:16]),
+			Token: fmt.Sprintf("%x", body[16:48]),
 		})
 		r.mu.Unlock()
-		t.Logf("QUICS0-EVIDENCE: tuic recording auth uuid=%x", data[2:18])
-	case 0x02: // Packet via stream (quic form)
-		r.handlePacket(t, conn, "stream", data)
-	case 0x03: // Dissociate
-		if len(data) == 4 {
-			assoc := binary.BigEndian.Uint16(data[2:4])
-			r.mu.Lock()
-			r.dissociates = append(r.dissociates, assoc)
-			r.mu.Unlock()
-			r.dropAssoc(assoc)
-			t.Logf("QUICS0-EVIDENCE: tuic recording dissociate assoc=%d", assoc)
+		t.Logf("QUICS0-EVIDENCE: tuic recording auth uuid=%x", body[0:16])
+	case 0x02: // Packet via stream (quic form): one or more
+		// Packet commands may share the stream; the first
+		// one's header was already consumed (VER+TYPE), so
+		// parse it from the buffered remainder, then loop.
+		if !r.handlePacketStream(t, conn, br, true) {
+			return
 		}
+		for {
+			h2 := make([]byte, 2)
+			if _, err := io.ReadFull(br, h2); err != nil {
+				return
+			}
+			if h2[0] != 0x05 || h2[1] != 0x02 {
+				t.Logf("tuic recording: packet stream next header = % x", h2)
+				return
+			}
+			if !r.handlePacketStream(t, conn, br, true) {
+				return
+			}
+		}
+	case 0x03: // Dissociate
+		b := make([]byte, 2)
+		if _, err := io.ReadFull(br, b); err != nil {
+			return
+		}
+		assoc := binary.BigEndian.Uint16(b)
+		r.mu.Lock()
+		r.dissociates = append(r.dissociates, assoc)
+		r.mu.Unlock()
+		r.dropAssoc(assoc)
+		t.Logf("QUICS0-EVIDENCE: tuic recording dissociate assoc=%d", assoc)
 	}
+}
+
+// handlePacketStream parses one Packet command body (after
+// VER+TYPE) from br and forwards it. The command layout is
+// ASSOC_ID | PKT_ID | FRAG_TOTAL | FRAG_ID | SIZE | ADDR |
+// DATA(SIZE).
+func (r *tuicRecording) handlePacketStream(t *testing.T, conn *quic.Conn, br io.Reader, _ bool) bool {
+	fixed := make([]byte, 6)
+	if _, err := io.ReadFull(br, fixed); err != nil {
+		t.Logf("tuic recording: packet fixed fields: %v", err)
+		return false
+	}
+	var sb [2]byte
+	if _, err := io.ReadFull(br, sb[:]); err != nil {
+		return false
+	}
+	size := int(binary.BigEndian.Uint16(sb[:]))
+	addr, err := readTuicAddr(br)
+	if err != nil {
+		t.Logf("tuic recording: packet addr: %v", err)
+		return false
+	}
+	payload := make([]byte, size)
+	if _, err := io.ReadFull(br, payload); err != nil {
+		return false
+	}
+	pkt := &tuicPacket{
+		assocID:   binary.BigEndian.Uint16(fixed[0:2]),
+		pktID:     binary.BigEndian.Uint16(fixed[2:4]),
+		fragTotal: fixed[4],
+		fragID:    fixed[5],
+		addr:      addr,
+	}
+	r.forwardPacket(t, conn, "stream", pkt, payload)
+	return true
 }
 
 func (r *tuicRecording) handleConnect(t *testing.T, s *quic.Stream) {
@@ -506,6 +575,12 @@ func (r *tuicRecording) handlePacket(t *testing.T, conn *quic.Conn, channel stri
 		t.Logf("tuic recording: packet parse (%s): %v", channel, err)
 		return
 	}
+	r.forwardPacket(t, conn, channel, pkt, payload)
+}
+
+// forwardPacket records one parsed packet and forwards its
+// payload to the rig echo target.
+func (r *tuicRecording) forwardPacket(t *testing.T, conn *quic.Conn, channel string, pkt *tuicPacket, payload []byte) {
 	if pkt.fragTotal > 1 {
 		// The rig's control-group legs use unfragmented
 		// packets; record and drop rather than reassemble.
