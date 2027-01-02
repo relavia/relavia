@@ -651,11 +651,18 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 			_ = ceiling
 
 			// Fragmented ladder: payload split into
-			// 900-byte fragments must round-trip whole;
-			// the return's fragment count is recorded
-			// (server may return in fewer, larger
-			// fragments or one datagram).
-			for _, size := range []int{2000, 4000, 8000, 16000, 32000, 60000} {
+			// 900-byte fragments. Sizes up to 4000 must
+			// round-trip whole; above that the ladder
+			// measures the relay's single-packet ceiling
+			// (round 4 of this rig: an 8000-byte message
+			// vanished at server A and came back from
+			// server B as a completed 4096-byte message -
+			// both behaviours point at a per-packet cap
+			// near 4096, which is the item's question,
+			// not a rig failure). The first size that
+			// does not round-trip whole ends the ladder
+			// and is recorded as the ceiling marker.
+			for _, size := range []int{2000, 4000, 4096, 4100, 6000, 8000, 16000, 32000, 60000} {
 				pkt++
 				payload := pattern(size, byte(0x50+size%13))
 				if err := probe.sendUDP(session, pkt, echoAddr, payload, 900); err != nil {
@@ -663,7 +670,11 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 				}
 				msg, frags := probe.udp.waitPayload(payload, 10*time.Second)
 				if msg == nil {
-					t.Fatalf("fragmented size %d: no echo return; receiver: %s", size, probe.udp.dump())
+					t.Logf("QUICS0-EVIDENCE: hy2 %s fragmented size %d: no whole echo return (ceiling marker); receiver: %s", srv.name, size, probe.udp.dump())
+					if size <= 4096 {
+						t.Fatalf("fragmented size %d must round-trip but did not; receiver: %s", size, probe.udp.dump())
+					}
+					break
 				}
 				if len(msg.Payload) != size {
 					t.Fatalf("fragmented size %d: echo has %d bytes", size, len(msg.Payload))

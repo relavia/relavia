@@ -339,6 +339,12 @@ func (r *hy2Recording) serveTCPProxy(t *testing.T, str *quic.Stream) {
 	}
 	var resp []byte
 	resp = append(resp, 0x00) // status OK
+	resp = quicvarint.Append(resp, 0) // message length 0
+	// Padding length 0. The field exists in TCPResponse
+	// just as in TCPRequest (protocol text); omitting it
+	// makes the peer parse the first payload byte as a
+	// padding length - measured on CI as the control
+	// group's "invalid padding length" download error.
 	resp = quicvarint.Append(resp, 0)
 	if _, err := str.Write(resp); err != nil {
 		return

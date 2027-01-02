@@ -809,8 +809,8 @@ func runCmdEnv(t *testing.T, bin string, env []string, args ...string) {
 		if t.Failed() {
 			s := out.String()
 			lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-			if len(lines) > 12 {
-				lines = lines[len(lines)-12:]
+			if len(lines) > 6 {
+				lines = lines[len(lines)-6:]
 			}
 			for _, ln := range lines {
 				t.Logf("QUICS0-EVIDENCE: srv %s| %s", filepath.Base(bin), ln)
