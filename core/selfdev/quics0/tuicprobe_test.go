@@ -203,7 +203,12 @@ func tuicConnectEcho(conn *quic.Conn, target string, timeout time.Duration) erro
 func TestQUICS0TUICToken(t *testing.T) {
 	requireUDP(t)
 	cert := makeCert(t)
-	echo := startTCPEcho(t)
+	// Server A rejects loopback relay targets by default
+	// (measured on CI: its log rejects them, which in the
+	// first supplement run masqueraded as token rejection
+	// for the one accepted form), so the echo target lives
+	// on the primary non-loopback address.
+	echo := startTCPEchoOn(t, "")
 	addrA := startTuicA(t, cert)
 	addrB := startTuicB(t, cert)
 
@@ -423,8 +428,11 @@ func tuicDissociate(t *testing.T, conn *quic.Conn, assoc uint16) {
 func TestQUICS0TUICRelayForms(t *testing.T) {
 	requireUDP(t)
 	cert := makeCert(t)
-	echo1, echoAddr1 := startRecordingUDPEcho(t)
-	echo2, echoAddr2 := startRecordingUDPEcho(t)
+	// Non-loopback targets: server A rejects loopback
+	// relay targets by default (measured on CI); server B
+	// accepts these too.
+	echo1, echoAddr1 := startRecordingUDPEchoOn(t, "")
+	echo2, echoAddr2 := startRecordingUDPEchoOn(t, "")
 	servers := []struct {
 		name string
 		addr string

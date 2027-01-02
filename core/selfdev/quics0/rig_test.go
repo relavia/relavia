@@ -48,6 +48,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -194,6 +195,10 @@ func makeCert(t *testing.T) testCert {
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return pinForms(certPath, keyPath, der, leaf)
+}
+
+func pinForms(certPath, keyPath string, der []byte, leaf *x509.Certificate) testCert {
 	derSum := sha256.Sum256(der)
 	spkiSum := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
 	hexParts := make([]string, 0, len(derSum))
@@ -213,6 +218,80 @@ func makeCert(t *testing.T) testCert {
 	}
 }
 
+// makeCAAndLeaf builds a local CA and a server leaf signed
+// by it. The official Hysteria2 client verifies the chain
+// even when pinSHA256 is set (first supplement run:
+// "certificate signed by unknown authority" for every pin
+// form against the self-signed rig cert), so the pin
+// discrimination against the official client needs a
+// chain the client can verify: the CA bundle is handed to
+// the client process via SSL_CERT_FILE (it is a Go binary
+// and honours it).
+func makeCAAndLeaf(t *testing.T) (caFile string, leaf testCert) {
+	t.Helper()
+	dir := t.TempDir()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "quics0 rig CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPath := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, "leaf.pem")
+	keyPath := filepath.Join(dir, "leaf-key.pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return caPath, pinForms(certPath, keyPath, der, leafCert)
+}
+
 func (c testCert) tlsConfig() *tls.Config {
 	cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
 	if err != nil {
@@ -225,30 +304,18 @@ func (c testCert) tlsConfig() *tls.Config {
 
 func startBox(t *testing.T, cfg map[string]any) *box.Box {
 	t.Helper()
-	data, err := json.Marshal(cfg)
+	instance, err := tryStartBox(cfg)
 	if err != nil {
 		t.Fatal(err)
-	}
-	ctx := include.Context(service.ContextWith(context.Background(),
-		deprecated.NewStderrManager(log.StdLogger())))
-	opts, err := singjson.UnmarshalExtendedContext[option.Options](ctx, data)
-	if err != nil {
-		t.Fatalf("parse box config: %v", err)
-	}
-	instance, err := box.New(box.Options{Context: ctx, Options: opts})
-	if err != nil {
-		t.Fatalf("create box: %v", err)
-	}
-	if err := instance.Start(); err != nil {
-		t.Fatalf("start box: %v", err)
 	}
 	t.Cleanup(func() { _ = instance.Close() })
 	return instance
 }
 
-// tryStartBox is startBox without the fatal: it reports a
-// config rejection as an error (some legs probe whether the
-// control group accepts a field at all).
+// tryStartBox is startBox without the fatal path, for legs
+// where a config rejection is itself the measured outcome
+// (e.g. feeding the control group a pin form its config
+// schema cannot express).
 func tryStartBox(cfg map[string]any) (*box.Box, error) {
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -258,15 +325,14 @@ func tryStartBox(cfg map[string]any) (*box.Box, error) {
 		deprecated.NewStderrManager(log.StdLogger())))
 	opts, err := singjson.UnmarshalExtendedContext[option.Options](ctx, data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse box config: %w", err)
 	}
 	instance, err := box.New(box.Options{Context: ctx, Options: opts})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create box: %w", err)
 	}
 	if err := instance.Start(); err != nil {
-		_ = instance.Close()
-		return nil, err
+		return nil, fmt.Errorf("start box: %w", err)
 	}
 	return instance, nil
 }
@@ -276,12 +342,24 @@ func tryStartBox(cfg map[string]any) (*box.Box, error) {
 // outbound (the own adapter's compile shape).
 func startControlClient(t *testing.T, outbound map[string]any) string {
 	t.Helper()
+	addr, err := tryStartControlClient(t, outbound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTCP(t, addr)
+	return addr
+}
+
+// tryStartControlClient is startControlClient without the
+// fatal path for box failures (config rejection is a
+// measured outcome in the pin legs).
+func tryStartControlClient(t *testing.T, outbound map[string]any) (string, error) {
 	port := freeTCPPort(t)
 	ob := map[string]any{"tag": "out"}
 	for k, v := range outbound {
 		ob[k] = v
 	}
-	startBox(t, map[string]any{
+	instance, err := tryStartBox(map[string]any{
 		"log": map[string]any{"level": "error"},
 		"inbounds": []any{map[string]any{
 			"type": "mixed", "tag": "in",
@@ -290,9 +368,11 @@ func startControlClient(t *testing.T, outbound map[string]any) string {
 		"outbounds": []any{ob, map[string]any{"type": "direct", "tag": "direct"}},
 		"route":    map[string]any{"final": "out"},
 	})
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	waitTCP(t, addr)
-	return addr
+	if err != nil {
+		return "", err
+	}
+	t.Cleanup(func() { _ = instance.Close() })
+	return fmt.Sprintf("127.0.0.1:%d", port), nil
 }
 
 func waitTCP(t *testing.T, addr string) {
@@ -313,7 +393,23 @@ func waitTCP(t *testing.T, addr string) {
 
 func startTCPEcho(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	return startTCPEchoOn(t, "127.0.0.1")
+}
+
+// startTCPEchoOn starts a TCP echo server bound to host
+// and returns its address; with an empty host it binds all
+// interfaces and returns the primary non-loopback IPv4
+// address. Server A (Itsusinn/tuic) rejects loopback relay
+// targets by default - measured on CI ("UDP session
+// rejected: loopback address rejected") - so legs against
+// A must aim at a non-loopback local address.
+func startTCPEchoOn(t *testing.T, host string) string {
+	t.Helper()
+	bind := host
+	if bind == "" {
+		bind = "0.0.0.0"
+	}
+	ln, err := net.Listen("tcp", bind+":0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +426,28 @@ func startTCPEcho(t *testing.T) string {
 			}(c)
 		}
 	}()
+	if host == "" {
+		_, port := splitAddr(t, ln.Addr())
+		return net.JoinHostPort(primaryIPv4(t), strconv.Itoa(port))
+	}
 	return ln.Addr().String()
+}
+
+// primaryIPv4 returns the first non-loopback IPv4 address
+// of this host.
+func primaryIPv4(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
+			return ipnet.IP.String()
+		}
+	}
+	t.Fatal("no non-loopback IPv4 address on this host")
+	return ""
 }
 
 type udpRecord struct {
@@ -350,7 +467,20 @@ type recordingUDPEcho struct {
 
 func startRecordingUDPEcho(t *testing.T) (*recordingUDPEcho, string) {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	return startRecordingUDPEchoOn(t, "127.0.0.1")
+}
+
+// startRecordingUDPEchoOn is startRecordingUDPEcho with a
+// bind host; an empty host binds all interfaces and the
+// returned address uses the primary non-loopback IPv4
+// (server-A legs: see startTCPEchoOn).
+func startRecordingUDPEchoOn(t *testing.T, host string) (*recordingUDPEcho, string) {
+	t.Helper()
+	bind := host
+	if bind == "" {
+		bind = "0.0.0.0"
+	}
+	pc, err := net.ListenPacket("udp", bind+":0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,6 +500,10 @@ func startRecordingUDPEcho(t *testing.T) (*recordingUDPEcho, string) {
 			_, _ = pc.WriteTo(payload, addr)
 		}
 	}()
+	if host == "" {
+		_, port := splitAddr(t, pc.LocalAddr())
+		return e, net.JoinHostPort(primaryIPv4(t), strconv.Itoa(port))
+	}
 	return e, pc.LocalAddr().String()
 }
 
@@ -653,7 +787,16 @@ func writeConf(t *testing.T, name, content string) string {
 // output is captured and tailed into the test log on failure.
 func runCmd(t *testing.T, bin string, args ...string) {
 	t.Helper()
+	runCmdEnv(t, bin, nil, args...)
+}
+
+// runCmdEnv is runCmd with extra environment entries
+// (KEY=VALUE), used e.g. to point a Go binary at the rig's
+// CA bundle via SSL_CERT_FILE.
+func runCmdEnv(t *testing.T, bin string, env []string, args ...string) {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), env...)
 	var out strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &out

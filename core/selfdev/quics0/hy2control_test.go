@@ -385,11 +385,21 @@ func TestQUICS0ControlPinHy2(t *testing.T) {
 	}
 	for _, f := range forms {
 		t.Run(f.name, func(t *testing.T) {
-			mixed := startControlClient(t, hy2Outbound("127.0.0.1", port, map[string]any{
+			mixed, err := tryStartControlClient(t, hy2Outbound("127.0.0.1", port, map[string]any{
 				"certificate_public_key_sha256": []string{f.pin},
 			}, nil))
-			ok := echoOnce(t, mixed, echo)
-			t.Logf("QUICS0-EVIDENCE: pin control hy2 %s (%s): relay ok=%v expected=%v", f.name, f.comment, ok, f.wantOK)
+			ok := false
+			note := ""
+			if err != nil {
+				// A form the config schema cannot even
+				// express is a discrimination result,
+				// not a rig failure.
+				note = fmt.Sprintf(" (config rejected: %v)", err)
+			} else {
+				waitTCP(t, mixed)
+				ok = echoOnce(t, mixed, echo)
+			}
+			t.Logf("QUICS0-EVIDENCE: pin control hy2 %s (%s): relay ok=%v expected=%v%s", f.name, f.comment, ok, f.wantOK, note)
 			// Only the two forms whose verdict is not
 			// itself the question under test are asserted:
 			// the documented sing-box form must pass, and
@@ -514,7 +524,11 @@ func socks5ConnectSafe(mixedAddr, target string) (net.Conn, error) {
 // the native pinSHA256 dialect (item 11, other side).
 func TestQUICS0Hy2OfficialClientPin(t *testing.T) {
 	requireUDP(t)
-	cert := makeCert(t)
+	// The official client verifies the certificate chain
+	// even with pinSHA256 set (first supplement run), so
+	// the server presents a CA-signed leaf and the client
+	// process trusts the rig CA via SSL_CERT_FILE.
+	caFile, cert := makeCAAndLeaf(t)
 	echo := startTCPEcho(t)
 	server := startHysteriaA(t, cert, "")
 	bin := findBinary(t, "RELAVIA_HYSTERIA", "hysteria")
@@ -526,6 +540,7 @@ func TestQUICS0Hy2OfficialClientPin(t *testing.T) {
 		{"der-hex-colon", cert.DERHexColon, true},
 		{"der-hex", cert.DERHex, false},
 		{"spki-base64", cert.SPKIB64, false},
+		{"der-hex-colon-wrong", wrongColonPin(cert.DERHexColon), false},
 	}
 	for _, f := range forms {
 		t.Run(f.name, func(t *testing.T) {
@@ -539,7 +554,7 @@ socks5:
   listen: 127.0.0.1:%d
 `, server, hy2Auth, f.pin, socksPort)
 			confPath := writeConf(t, "hy2-client.yaml", cfg)
-			runCmd(t, bin, "client", "-c", confPath)
+			runCmdEnv(t, bin, []string{"SSL_CERT_FILE=" + caFile}, "client", "-c", confPath)
 			mixed := fmt.Sprintf("127.0.0.1:%d", socksPort)
 			waitTCP(t, mixed)
 			ok := echoOnce(t, mixed, echo)
@@ -547,6 +562,18 @@ socks5:
 			if f.name == "der-hex-colon" && !ok {
 				t.Fatalf("native pin form (openssl fingerprint) rejected by official client")
 			}
+			if f.name == "der-hex-colon-wrong" && ok {
+				t.Fatalf("wrong native pin accepted by official client - pin leg is meaningless")
+			}
 		})
 	}
+}
+
+// wrongColonPin returns a well-formed colon-hex pin that
+// differs from the given one in the first byte.
+func wrongColonPin(pin string) string {
+	if strings.HasPrefix(pin, "00:") {
+		return "FF:" + pin[3:]
+	}
+	return "00:" + pin[3:]
 }

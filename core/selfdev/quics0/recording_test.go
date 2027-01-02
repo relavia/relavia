@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -201,16 +202,20 @@ func serveHy2Recording(t *testing.T, r *hy2Recording) func(*quic.Conn) {
 		// First bidirectional stream: the /auth request.
 		str, err := conn.AcceptStream(ctx)
 		if err != nil {
+			t.Logf("QUICS0-EVIDENCE: hy2 recording: first AcceptStream failed: %v", err)
 			return
 		}
 		if !r.answerAuth(t, str) {
+			t.Logf("QUICS0-EVIDENCE: hy2 recording: answerAuth failed")
 			return
 		}
+		t.Logf("QUICS0-EVIDENCE: hy2 recording: auth answered, waiting for proxy streams")
 		r.once.Do(func() { close(r.authDone) })
 		// Subsequent streams: TCPRequest proxy echo.
 		for {
 			s, err := conn.AcceptStream(ctx)
 			if err != nil {
+				t.Logf("QUICS0-EVIDENCE: hy2 recording: proxy AcceptStream ended: %v", err)
 				return
 			}
 			go r.serveTCPProxy(t, s)
@@ -259,7 +264,16 @@ func (r *hy2Recording) answerAuth(t *testing.T, str *quic.Stream) bool {
 		r.mu.Lock()
 		r.auths = append(r.auths, hy2AuthRecord{At: time.Since(r.start), Headers: headers})
 		r.mu.Unlock()
-		t.Logf("QUICS0-EVIDENCE: hy2 recording /auth headers: %v", headers)
+		// Log the header set compactly: the padding value
+		// alone is ~2 KB of random text and floods the CI
+		// annotation channel; its length is the evidence.
+		names := make([]string, 0, len(headers))
+		for k := range headers {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		t.Logf("QUICS0-EVIDENCE: hy2 recording /auth header names=%v auth=%q cc-rx=%q padding-len=%d ua=%q",
+			names, headers["hysteria-auth"], headers["hysteria-cc-rx"], len(headers["hysteria-padding"]), headers["user-agent"])
 
 		var block bytes.Buffer
 		enc := qpack.NewEncoder(&block)
@@ -294,30 +308,34 @@ func (r *hy2Recording) serveTCPProxy(t *testing.T, str *quic.Stream) {
 	br := &streamReader{s: str}
 	id, err := quicvarint.Read(br)
 	if err != nil {
+		t.Logf("QUICS0-EVIDENCE: hy2 recording proxy stream id read failed: %v", err)
 		return
 	}
 	if id != 0x401 {
-		t.Logf("hy2 recording: proxy stream id = %#x, want 0x401", id)
+		t.Logf("QUICS0-EVIDENCE: hy2 recording: proxy stream id = %#x, want 0x401", id)
 		return
 	}
 	addrLen, err := quicvarint.Read(br)
 	if err != nil {
+		t.Logf("QUICS0-EVIDENCE: hy2 recording proxy addr len read failed: %v", err)
 		return
 	}
 	addr := make([]byte, addrLen)
 	if _, err := io.ReadFull(br, addr); err != nil {
+		t.Logf("QUICS0-EVIDENCE: hy2 recording proxy addr read failed: %v", err)
 		return
 	}
 	padLen, err := quicvarint.Read(br)
 	if err != nil {
+		t.Logf("QUICS0-EVIDENCE: hy2 recording proxy pad len read failed: %v", err)
 		return
 	}
 	if _, err := io.CopyN(io.Discard, br, int64(padLen)); err != nil {
+		t.Logf("QUICS0-EVIDENCE: hy2 recording proxy pad skip failed: %v", err)
 		return
 	}
 	var resp []byte
 	resp = append(resp, 0x00) // status OK
-	resp = quicvarint.Append(resp, 0)
 	resp = quicvarint.Append(resp, 0)
 	if _, err := str.Write(resp); err != nil {
 		return
@@ -326,7 +344,8 @@ func (r *hy2Recording) serveTCPProxy(t *testing.T, str *quic.Stream) {
 	r.tcpEcho++
 	r.mu.Unlock()
 	t.Logf("QUICS0-EVIDENCE: hy2 recording TCP proxy stream to %s served (echo)", string(addr))
-	_, _ = io.Copy(str, br)
+	n, cerr := io.Copy(str, br)
+	t.Logf("QUICS0-EVIDENCE: hy2 recording proxy copy to client: %d bytes, err=%v", n, cerr)
 }
 
 // streamReader adapts a stream to a buffered byte reader

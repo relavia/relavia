@@ -40,7 +40,9 @@ func tuicOutbound(server string, port int, tlsOpts map[string]any, extra map[str
 func TestQUICS0TUICCongestion(t *testing.T) {
 	requireUDP(t)
 	cert := makeCert(t)
-	echo := startTCPEcho(t)
+	// Non-loopback target: server A rejects loopback
+	// relay targets by default (measured on CI).
+	echo := startTCPEchoOn(t, "")
 	servers := []struct {
 		name string
 		addr string
@@ -60,7 +62,19 @@ func TestQUICS0TUICCongestion(t *testing.T) {
 				if cc != "" {
 					extra["congestion_control"] = cc
 				}
-				mixed := startControlClient(t, tuicOutbound("127.0.0.1", port, map[string]any{"insecure": true}, extra))
+				tlsOpts := map[string]any{"insecure": true}
+				if srv.name == "A-itsusinn" {
+					// The control group offers no ALPN
+					// by default and server A as
+					// configured (alpn ["h3"]) refuses
+					// that ("peer doesn't support any
+					// known protocol", first CI run);
+					// the model's own alpn field is the
+					// in-form remedy and is orthogonal
+					// to the value under test here.
+					tlsOpts["alpn"] = []string{"h3"}
+				}
+				mixed := startControlClient(t, tuicOutbound("127.0.0.1", port, tlsOpts, extra))
 				ok := echoOnce(t, mixed, echo)
 				t.Logf("QUICS0-EVIDENCE: tuic congestion %q vs %s: control relay ok=%v", cc, srv.name, ok)
 				if !ok {

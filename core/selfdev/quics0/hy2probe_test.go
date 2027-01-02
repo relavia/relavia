@@ -276,12 +276,14 @@ type hy2UDPMessage struct {
 }
 
 type hy2UDPReceiver struct {
-	mu      sync.Mutex
-	frags   map[[6]byte][][]byte // (session, packet) -> fragments by id
-	fragN   map[[6]byte]int
-	done    map[[6]byte]*hy2UDPMessage
-	fragCnt map[[6]byte]int // fragments seen per packet
-	notify  chan struct{}
+	mu       sync.Mutex
+	frags    map[[6]byte][][]byte // (session, packet) -> fragments by id
+	fragN    map[[6]byte]int
+	done     map[[6]byte]*hy2UDPMessage
+	doneList []*hy2UDPMessage
+	fragCnt  map[[6]byte]int // fragments seen per packet
+	total    int             // datagrams ingested
+	notify   chan struct{}
 }
 
 func newHy2UDPReceiver() *hy2UDPReceiver {
@@ -324,6 +326,7 @@ func (r *hy2UDPReceiver) ingest(d []byte) {
 	binary.BigEndian.PutUint16(key[4:6], pid)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.total++
 	if int(fragID) >= int(fragCount) || fragCount == 0 {
 		return
 	}
@@ -348,13 +351,76 @@ func (r *hy2UDPReceiver) ingest(d []byte) {
 		for _, f := range r.frags[key] {
 			full = append(full, f...)
 		}
-		r.done[key] = &hy2UDPMessage{SessionID: sid, PacketID: pid, FragCount: int(fragCount), Addr: addr, Payload: full}
+		m := &hy2UDPMessage{SessionID: sid, PacketID: pid, FragCount: int(fragCount), Addr: addr, Payload: full}
+		r.done[key] = m
+		r.doneList = append(r.doneList, m)
 		delete(r.frags, key)
 		select {
 		case r.notify <- struct{}{}:
 		default:
 		}
 	}
+}
+
+// waitPayload returns the first completed message whose
+// reassembled payload equals want, plus the fragment count
+// it arrived in. Matching by content rather than by
+// (session, packet) keeps the leg honest: a server may
+// number its return messages independently of the client's
+// packet ids.
+func (r *hy2UDPReceiver) waitPayload(want []byte, timeout time.Duration) (*hy2UDPMessage, int) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		for _, m := range r.doneList {
+			if len(m.Payload) == len(want) {
+				same := true
+				for i := range want {
+					if m.Payload[i] != want[i] {
+						same = false
+						break
+					}
+				}
+				if same {
+					var key [6]byte
+					binary.BigEndian.PutUint32(key[0:4], m.SessionID)
+					binary.BigEndian.PutUint16(key[4:6], m.PacketID)
+					cnt := r.fragCnt[key]
+					r.mu.Unlock()
+					return m, cnt
+				}
+			}
+		}
+		r.mu.Unlock()
+		select {
+		case <-r.notify:
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil, 0
+}
+
+// dump summarizes the receiver state for failure evidence:
+// datagrams ingested, completed messages, and partial
+// fragment assemblies.
+func (r *hy2UDPReceiver) dump() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var partial []string
+	for key, frags := range r.frags {
+		got := 0
+		for _, f := range frags {
+			if f != nil {
+				got++
+			}
+		}
+		partial = append(partial, fmt.Sprintf("sid=%d pkt=%d frags %d/%d", binary.BigEndian.Uint32(key[0:4]), binary.BigEndian.Uint16(key[4:6]), got, len(frags)))
+	}
+	var doneSizes []int
+	for _, m := range r.doneList {
+		doneSizes = append(doneSizes, len(m.Payload))
+	}
+	return fmt.Sprintf("datagrams=%d completed=%v partial=%v", r.total, doneSizes, partial)
 }
 
 // waitFor returns the completed message for (session,
@@ -525,7 +591,14 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 	}
 	for _, srv := range servers {
 		t.Run(srv.name, func(t *testing.T) {
-			echo, echoAddr := startRecordingUDPEcho(t)
+			echoHost := "127.0.0.1"
+			if srv.name == "A-hysteria" {
+				// Same non-loopback precaution as the
+				// TUIC legs (server A's relay-target
+				// policy is not assumed).
+				echoHost = ""
+			}
+			echo, echoAddr := startRecordingUDPEchoOn(t, echoHost)
 			probe := dialHy2(t, srv.addr, hy2Options{auth: hy2Auth, insecure: true})
 			status, hdr := probe.auth(t, hy2Auth)
 			if status != 233 {
@@ -552,9 +625,9 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 					ceiling = size
 					break
 				}
-				msg, _ := probe.udp.waitFor(session, pkt, 6*time.Second)
+				msg, _ := probe.udp.waitPayload(payload, 6*time.Second)
 				if msg == nil {
-					t.Logf("QUICS0-EVIDENCE: hy2 %s unfragmented size %d: sent, no echo return", srv.name, size)
+					t.Logf("QUICS0-EVIDENCE: hy2 %s unfragmented size %d: sent, no echo return; receiver: %s", srv.name, size, probe.udp.dump())
 					ceiling = size
 					break
 				}
@@ -576,9 +649,9 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 				if err := probe.sendUDP(session, pkt, echoAddr, payload, 900); err != nil {
 					t.Fatalf("fragmented size %d: %v", size, err)
 				}
-				msg, frags := probe.udp.waitFor(session, pkt, 10*time.Second)
+				msg, frags := probe.udp.waitPayload(payload, 10*time.Second)
 				if msg == nil {
-					t.Fatalf("fragmented size %d: no echo return", size)
+					t.Fatalf("fragmented size %d: no echo return; receiver: %s", size, probe.udp.dump())
 				}
 				if len(msg.Payload) != size {
 					t.Fatalf("fragmented size %d: echo has %d bytes", size, len(msg.Payload))
@@ -606,9 +679,9 @@ func TestQUICS0Hy2UDPLimits(t *testing.T) {
 			if err := probe.sendUDP(session, pkt, echoAddr, payload, 0); err != nil {
 				t.Fatalf("post-idle send: %v", err)
 			}
-			msg, _ := probe.udp.waitFor(session, pkt, 8*time.Second)
+			msg, _ := probe.udp.waitPayload(payload, 8*time.Second)
 			if msg == nil {
-				t.Fatalf("post-idle: no echo return (session did not recover)")
+				t.Fatalf("post-idle: no echo return (session did not recover); receiver: %s", probe.udp.dump())
 			}
 			after := echo.sources()
 			t.Logf("QUICS0-EVIDENCE: hy2 %s session sources after 70s idle: %v (recycled=%v)",
