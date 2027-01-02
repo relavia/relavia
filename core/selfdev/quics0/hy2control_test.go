@@ -556,8 +556,17 @@ socks5:
 			confPath := writeConf(t, "hy2-client.yaml", cfg)
 			runCmdEnv(t, bin, []string{"SSL_CERT_FILE=" + caFile}, "client", "-c", confPath)
 			mixed := fmt.Sprintf("127.0.0.1:%d", socksPort)
-			waitTCP(t, mixed)
-			ok := echoOnce(t, mixed, echo)
+			// A rejected pin makes the client exit before
+			// its socks port ever opens - that IS the
+			// verdict for those forms, so poll gently
+			// instead of fataling on the missing port.
+			ok := false
+			for i := 0; i < 8 && !ok; i++ {
+				ok = echoOnce(t, mixed, echo)
+				if !ok {
+					time.Sleep(750 * time.Millisecond)
+				}
+			}
 			t.Logf("QUICS0-EVIDENCE: pin official hy2 client %s: relay ok=%v want=%v", f.name, ok, f.wantOK)
 			if f.name == "der-hex-colon" && !ok {
 				t.Fatalf("native pin form (openssl fingerprint) rejected by official client")

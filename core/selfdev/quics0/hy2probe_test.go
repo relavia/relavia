@@ -483,9 +483,21 @@ func (p *hy2Probe) sendUDP(session uint32, packet uint16, target string, payload
 		msg = quicvarint.Append(msg, uint64(len(target)))
 		msg = append(msg, target...)
 		msg = append(msg, chunk...)
-		if err := p.conn.SendDatagram(msg); err != nil {
+		// Pace the burst and retry transient refusals:
+		// datagram sending is fire-and-forget with a
+		// bounded queue, and a 60 KB message is ~67
+		// fragments back to back.
+		var err error
+		for attempt := 0; attempt < 20; attempt++ {
+			if err = p.conn.SendDatagram(msg); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err != nil {
 			return fmt.Errorf("send fragment %d/%d (%d frame bytes): %w", i+1, len(chunks), len(msg), err)
 		}
+		time.Sleep(3 * time.Millisecond)
 	}
 	return nil
 }

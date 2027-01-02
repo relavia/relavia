@@ -177,14 +177,17 @@ func serveHy2Recording(t *testing.T, r *hy2Recording) func(*quic.Conn) {
 	return func(conn *quic.Conn) {
 		ctx := conn.Context()
 		// Server control stream: stream type 0x00 + an empty
-		// SETTINGS frame.
+		// SETTINGS frame. The stream must stay open for the
+		// life of the connection: closing a critical stream
+		// is a connection error (measured on CI - the
+		// control group tore the connection down with
+		// H3_CLOSED_CRITICAL_STREAM, 0x104).
 		if ctrl, err := conn.OpenUniStream(); err == nil {
 			var b []byte
 			b = quicvarint.Append(b, 0x00)
 			b = quicvarint.Append(b, 0x04)
 			b = quicvarint.Append(b, 0)
 			_, _ = ctrl.Write(b)
-			_ = ctrl.Close()
 		}
 		// Drain client unidirectional streams (control,
 		// QPACK encoder/decoder).

@@ -115,9 +115,13 @@ def main() -> int:
         return 2
 
     # Stay comfortably below annotation limits while retaining the
-    # beginning (test inventory) and end (verdict/failure).
-    if len(body) > 3600:
-        body = body[:1800] + "\n... [annotation truncated] ...\n" + body[-1700:]
+    # beginning (test inventory) and end (verdict/failure). The
+    # quics0 mode carries a whole protocol family's closing
+    # evidence per step, so it gets a larger budget.
+    limit = 20000 if mode == "quics0" else 3600
+    if len(body) > limit:
+        head = limit // 2
+        body = body[:head] + "\n... [annotation truncated] ...\n" + body[-(limit - head - 40):]
     level = "error" if rc != 0 else "notice"
     print(f"::{level} title={escape(title)}::{escape(body)}")
     return 0
