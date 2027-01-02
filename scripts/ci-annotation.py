@@ -42,7 +42,13 @@ def main() -> int:
                 keep.append(stripped)
             elif re.search(r"^--- (PASS|FAIL|SKIP): TestVLESSRig\w+ \(", stripped):
                 keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestVLESSRigFallbackDrillG7/", stripped):
+                keep.append(stripped)
+            elif re.search(r"^--- (PASS|FAIL|SKIP): TestVLESSG7InternalErrorNoBackendSwap \(", stripped):
+                keep.append(stripped)
             elif re.search(r"^--- (PASS|FAIL|SKIP): TestVLESSS0\w+ \(", stripped):
+                keep.append(stripped)
+            elif re.search(r"G6 VLESS (throughput|latency|tls-connect) median:", line):
                 keep.append(stripped)
             elif re.search(
                 r"(empty-packet adjudication|udp=false plane|UDP loopback unavailable|plane UDP legs skipped|server A leg skipped|C-2 evidence|G6 (throughput|latency|tls-connect) median:|G6 latency raw)",
