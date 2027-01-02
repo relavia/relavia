@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -124,19 +125,32 @@ func TestQUICS0ControlFPHy2(t *testing.T) {
 			tlsOpts["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 		}
 		mixed := startControlClient(t, hy2Outbound("127.0.0.1", port, tlsOpts, nil))
-		conn := socks5Connect(t, mixed, echo)
-		_ = conn.Close()
+		conn, err := socks5ConnectSafe(mixed, echo)
+		if err == nil {
+			_ = conn.Close()
+		}
 		return cap.snapshotHellos()
 	}
 	plain := run("")
 	chrome := run("chrome")
-	if len(plain) == 0 || len(chrome) == 0 {
-		t.Fatal("missing ClientHello captures")
+	if len(plain) == 0 {
+		t.Fatal("missing plain ClientHello capture")
 	}
-	p, c := plain[0], chrome[0]
+	p := plain[0]
+	t.Logf("QUICS0-EVIDENCE: hy2 fp: plain ciphers=%v curves=%v versions=%v", p.CipherSuites, p.Curves, p.Versions)
+	if len(chrome) == 0 {
+		// Same measured refusal as TUIC: the control
+		// group's Hysteria2 outbound rejects uTLS at
+		// connection time ("unsupported usage for
+		// uTLS"), so no second fingerprint exists
+		// in-form; the own compile never emits utls for
+		// Hysteria2 either.
+		t.Logf("QUICS0-EVIDENCE: hy2 fp: utls chrome leg produced no ClientHello - control group rejects utls for Hysteria2 (unsupported usage), no in-form fingerprint variant exists")
+		return
+	}
+	c := chrome[0]
 	same := fmt.Sprintf("%v|%v|%v|%v", p.CipherSuites, p.Curves, p.SignatureAlgo, p.Versions) ==
 		fmt.Sprintf("%v|%v|%v|%v", c.CipherSuites, c.Curves, c.SignatureAlgo, c.Versions)
-	t.Logf("QUICS0-EVIDENCE: hy2 fp: plain ciphers=%v curves=%v versions=%v", p.CipherSuites, p.Curves, p.Versions)
 	t.Logf("QUICS0-EVIDENCE: hy2 fp: chrome ciphers=%v curves=%v versions=%v", c.CipherSuites, c.Curves, c.Versions)
 	t.Logf("QUICS0-EVIDENCE: hy2 fp: ClientHello identical with and without utls chrome = %v", same)
 }
@@ -173,8 +187,13 @@ func TestQUICS0ControlAuthHeaders(t *testing.T) {
 				t.Fatal("no /auth request recorded")
 			}
 			h := auths[0].Headers
-			t.Logf("QUICS0-EVIDENCE: hy2 control /auth (server cc-rx %q): Hysteria-Auth present=%v Hysteria-CC-RX=%q Hysteria-Padding len=%d all-headers=%v",
-				ccRX, h["hysteria-auth"] != "", h["hysteria-cc-rx"], len(h["hysteria-padding"]), h)
+			names := make([]string, 0, len(h))
+			for k := range h {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			t.Logf("QUICS0-EVIDENCE: hy2 control /auth (server cc-rx %q): Hysteria-Auth present=%v Hysteria-CC-RX=%q Hysteria-Padding len=%d header-names=%v",
+				ccRX, h["hysteria-auth"] != "", h["hysteria-cc-rx"], len(h["hysteria-padding"]), names)
 		})
 	}
 	// Negative control: a 200 answer (a masquerade site's

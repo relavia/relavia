@@ -115,16 +115,27 @@ jobs:
       # per protocol side) so each step's annotation carries
       # its own evidence under the per-annotation size cap,
       # and every step runs even if an earlier one failed.
-      - name: QUIC family S0 supplement - Hysteria2 probe legs (auth forms + UDP limits)
+      - name: QUIC family S0 supplement - Hysteria2 probe legs (auth forms)
         if: ${{ !cancelled() }}
         timeout-minutes: 20
         working-directory: core/selfdev/quics0
         run: |
           set +e
           set -o pipefail
-          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 18m -v -run 'TestQUICS0Hy2AuthForms|TestQUICS0Hy2UDPLimits' . 2>&1 | tee /tmp/quics0-hy2probe.log
+          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 18m -v -run 'TestQUICS0Hy2AuthForms' . 2>&1 | tee /tmp/quics0-hy2auth.log
           rc=${PIPESTATUS[0]}
-          python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0-hy2probe.log "$rc"
+          python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0-hy2auth.log "$rc"
+          exit "$rc"
+      - name: QUIC family S0 supplement - Hysteria2 probe legs (UDP limits)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        working-directory: core/selfdev/quics0
+        run: |
+          set +e
+          set -o pipefail
+          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 18m -v -run 'TestQUICS0Hy2UDPLimits' . 2>&1 | tee /tmp/quics0-hy2udp.log
+          rc=${PIPESTATUS[0]}
+          python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0-hy2udp.log "$rc"
           exit "$rc"
       - name: QUIC family S0 supplement - Hysteria2 probe legs (pin + salamander)
         if: ${{ !cancelled() }}
@@ -148,14 +159,25 @@ jobs:
           rc=${PIPESTATUS[0]}
           python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0-hy2base.log "$rc"
           exit "$rc"
-      - name: QUIC family S0 supplement - Hysteria2 control legs (auth headers + hop + pin)
+      - name: QUIC family S0 supplement - Hysteria2 control legs (auth headers)
         if: ${{ !cancelled() }}
         timeout-minutes: 20
         working-directory: core/selfdev/quics0
         run: |
           set +e
           set -o pipefail
-          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 18m -v -run 'TestQUICS0ControlAuthHeaders|TestQUICS0ControlHopPorts|TestQUICS0ControlPinHy2' . 2>&1 | tee /tmp/quics0-hy2control.log
+          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 18m -v -run 'TestQUICS0ControlAuthHeaders' . 2>&1 | tee /tmp/quics0-hy2headers.log
+          rc=${PIPESTATUS[0]}
+          python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0-hy2headers.log "$rc"
+          exit "$rc"
+      - name: QUIC family S0 supplement - Hysteria2 control legs (hop + pin)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        working-directory: core/selfdev/quics0
+        run: |
+          set +e
+          set -o pipefail
+          go test -tags "with_quic with_utls with_wireguard with_gvisor" -timeout 18m -v -run 'TestQUICS0ControlHopPorts|TestQUICS0ControlPinHy2' . 2>&1 | tee /tmp/quics0-hy2control.log
           rc=${PIPESTATUS[0]}
           python3 ../../../scripts/ci-annotation.py quics0 /tmp/quics0-hy2control.log "$rc"
           exit "$rc"
