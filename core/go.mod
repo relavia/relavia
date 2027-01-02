@@ -7,6 +7,7 @@ go 1.25.5
 
 require (
 	github.com/miekg/dns v1.1.72
+	github.com/quic-go/quic-go v0.61.0
 	github.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf
 	github.com/sagernet/sing-box v1.14.4
 	github.com/zeebo/blake3 v0.2.4

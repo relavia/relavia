@@ -44,6 +44,18 @@ func vlessNode() *specnode.Node {
 	}
 }
 
+func hy2Node() *specnode.Node {
+	return &specnode.Node{
+		SchemaVersion: "1.0",
+		ID:            "n5",
+		Protocol:      "hysteria2",
+		Server:        "127.0.0.1",
+		Port:          36712,
+		UDP:           true,
+		Hysteria2:     &specnode.CredHysteria2{Auth: "auth-value"},
+	}
+}
+
 func trojanNode(password string) *specnode.Node {
 	return &specnode.Node{
 		SchemaVersion: "1.0",
@@ -73,7 +85,8 @@ func TestSelfdevEligible(t *testing.T) {
 		}(), false, "plugin transport"},
 		{"multi psk", ssNode("2022-blake3-aes-256-gcm", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="), false, "multi-segment PSK"},
 		{"not shadowsocks", &specnode.Node{Protocol: "trojan"}, false, "missing trojan credentials"},
-		{"not a self-developed protocol", &specnode.Node{Protocol: "hysteria2"}, false, "not a self-developed protocol"},
+		{"hysteria2 missing creds", &specnode.Node{Protocol: "hysteria2"}, false, "missing hysteria2 credentials"},
+		{"not a self-developed protocol", &specnode.Node{Protocol: "tuic"}, false, "not a self-developed protocol"},
 		{"vless missing creds", &specnode.Node{Protocol: "vless"}, false, "missing vless credentials"},
 		{"vless eligible", vlessNode(), true, ""},
 		{"vless encryption none eligible", func() *specnode.Node {
@@ -229,6 +242,60 @@ func TestSelfdevEligible(t *testing.T) {
 			n.Transport = &specnode.Transport{Type: "tcp", Path: "/x"}
 			return n
 		}(), false, "transport fields"},
+		{"hy2 eligible bare", hy2Node(), true, ""},
+		{"hy2 eligible salamander", func() *specnode.Node {
+			n := hy2Node()
+			n.Hysteria2.ObfsType = "salamander"
+			n.Hysteria2.ObfsPassword = "obfs-pw"
+			return n
+		}(), true, ""},
+		{"hy2 eligible with pin both dialects", func() *specnode.Node {
+			n := hy2Node()
+			n.Security = &specnode.Security{Type: "tls", CertificatePinSHA256: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+			return n
+		}(), true, ""},
+		{"hy2 empty auth", func() *specnode.Node {
+			n := hy2Node()
+			n.Hysteria2.Auth = ""
+			return n
+		}(), false, "auth is empty"},
+		{"hy2 salamander without password", func() *specnode.Node {
+			n := hy2Node()
+			n.Hysteria2.ObfsType = "salamander"
+			return n
+		}(), false, "without an obfs password"},
+		{"hy2 gecko out (own reason)", func() *specnode.Node {
+			n := hy2Node()
+			n.Hysteria2.ObfsType = "gecko"
+			n.Hysteria2.ObfsPassword = "pw"
+			return n
+		}(), false, "gecko obfs is out of scope"},
+		{"hy2 unknown obfs out", func() *specnode.Node {
+			n := hy2Node()
+			n.Hysteria2.ObfsType = "reed"
+			n.Hysteria2.ObfsPassword = "pw"
+			return n
+		}(), false, "obfs type is out of scope"},
+		{"hy2 port hopping out (own reason)", func() *specnode.Node {
+			n := hy2Node()
+			n.ExtraPorts = []string{"40000-50000"}
+			return n
+		}(), false, "port hopping"},
+		{"hy2 fp out", func() *specnode.Node {
+			n := hy2Node()
+			n.Security = &specnode.Security{Type: "tls", Fingerprint: "chrome"}
+			return n
+		}(), false, "uTLS fingerprint"},
+		{"hy2 reality security out", func() *specnode.Node {
+			n := hy2Node()
+			n.Security = &specnode.Security{Type: "reality"}
+			return n
+		}(), false, "security type reality"},
+		{"hy2 reality fields out", func() *specnode.Node {
+			n := hy2Node()
+			n.Security = &specnode.Security{Type: "tls", PublicKey: "pk"}
+			return n
+		}(), false, "reality fields"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

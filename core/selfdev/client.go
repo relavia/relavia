@@ -5,6 +5,7 @@ import (
 	"net"
 	"time"
 
+	"openproxy/core/selfdev/hysteria2"
 	"openproxy/core/selfdev/shadowsocks"
 	"openproxy/core/selfdev/trojan"
 	"openproxy/core/selfdev/vless"
@@ -79,5 +80,20 @@ func (e vlessEngine) DialTCP(ctx context.Context, serverAddr string, target shad
 }
 
 func (e vlessEngine) DialUDP(ctx context.Context, serverAddr string) (packetConn, error) {
+	return e.c.DialUDP(ctx, serverAddr)
+}
+
+// hy2Engine adapts the Hysteria2 client to engineClient, for
+// the same return-type reason as ssEngine. The Hysteria2
+// client holds one shared authenticated QUIC connection
+// across both faces (the protocol's session model), unlike
+// the per-dial engines above.
+type hy2Engine struct{ c *hysteria2.Client }
+
+func (e hy2Engine) DialTCP(ctx context.Context, serverAddr string, target shadowsocks.Addr) (net.Conn, error) {
+	return e.c.DialTCP(ctx, serverAddr, target)
+}
+
+func (e hy2Engine) DialUDP(ctx context.Context, serverAddr string) (packetConn, error) {
 	return e.c.DialUDP(ctx, serverAddr)
 }

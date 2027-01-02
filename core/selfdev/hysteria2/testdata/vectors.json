@@ -1,0 +1,432 @@
+{
+  "vectors": [
+    {
+      "id": "S-1",
+      "priority": "P0",
+      "category": "salamander",
+      "inputs": {
+        "password": "s0-salamander-test-password",
+        "payload": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+        "salt": "0123456789abcdef"
+      },
+      "expect": {
+        "wire": "0123456789abcdef2991938afa3e52b67412f6b24f6bcf12e6b9cfa27bdd9f6e80b8f018cdab4db009b1b3aada1e7296"
+      },
+      "sources": [
+        "S0 report item 9 hand computation (Python hashlib, first source)",
+        "this generator (second source)",
+        "python crosscheck.py (third source)"
+      ]
+    },
+    {
+      "id": "S-2",
+      "priority": "P0",
+      "category": "salamander",
+      "inputs": {
+        "password": "s0-salamander-test-password",
+        "payload": "c0",
+        "salt": "0000000000000000"
+      },
+      "expect": {
+        "wire": "000000000000000065"
+      },
+      "sources": [
+        "S0 report item 9 hand computation (Python hashlib, first source)",
+        "this generator (second source)",
+        "python crosscheck.py (third source)"
+      ]
+    },
+    {
+      "id": "S-3",
+      "priority": "P0",
+      "category": "salamander",
+      "inputs": {
+        "password": "s1-vector-obfs-password",
+        "payload": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3",
+        "salt": "deadbeef00112233"
+      },
+      "expect": {
+        "wire": "deadbeef001122333afee7aab32f037514c6561de1ed1f6d2b31004847404ff488b05594a7b221891adec78a930f235534e6763dc1cd3f4d0b11206867606fd4a89075b4879201a9fa3e276a73efc3b5d40696dd212ddfadebf1c08887808f34487095546772e149da1e074a"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-01",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 0
+      },
+      "expect": {
+        "bytes": "00"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-02",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 63
+      },
+      "expect": {
+        "bytes": "3f"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-03",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 64
+      },
+      "expect": {
+        "bytes": "4040"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-04",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 16383
+      },
+      "expect": {
+        "bytes": "7fff"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-05",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 16384
+      },
+      "expect": {
+        "bytes": "80004000"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-06",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 1073741823
+      },
+      "expect": {
+        "bytes": "bfffffff"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-07",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 1073741824
+      },
+      "expect": {
+        "bytes": "c000000040000000"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "V-08",
+      "priority": "P0",
+      "category": "varint",
+      "inputs": {
+        "value": 4611686018427387903
+      },
+      "expect": {
+        "bytes": "ffffffffffffffff"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "T-01",
+      "priority": "P0",
+      "category": "tcprequest",
+      "inputs": {
+        "host": "127.0.0.1",
+        "padding": "aabbcc",
+        "port": 8388
+      },
+      "expect": {
+        "bytes": "44010e3132372e302e302e313a3833383803aabbcc"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "T-02",
+      "priority": "P0",
+      "category": "tcprequest",
+      "inputs": {
+        "host": "example.com",
+        "padding": "",
+        "port": 443
+      },
+      "expect": {
+        "bytes": "44010f6578616d706c652e636f6d3a34343300"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "T-03",
+      "priority": "P0",
+      "category": "tcprequest",
+      "inputs": {
+        "host": "::1",
+        "padding": "707172737475767778797a7b7c7d7e7f80818283",
+        "port": 1080
+      },
+      "expect": {
+        "bytes": "44010a5b3a3a315d3a3130383014707172737475767778797a7b7c7d7e7f80818283"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "R-01",
+      "priority": "P0",
+      "category": "tcpresponse",
+      "inputs": {
+        "wire": "00000401020304"
+      },
+      "expect": {
+        "message": "",
+        "status": 0
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "R-02",
+      "priority": "P0",
+      "category": "tcpresponse",
+      "inputs": {
+        "wire": "011c6469616c207463703a20636f6e6e656374696f6e207265667573656400"
+      },
+      "expect": {
+        "message": "dial tcp: connection refused",
+        "status": 1
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "R-03",
+      "priority": "P0",
+      "category": "tcpresponse-negative",
+      "inputs": {
+        "wire": "01"
+      },
+      "expect": {
+        "error": true
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "R-04",
+      "priority": "P0",
+      "category": "tcpresponse-negative",
+      "inputs": {
+        "wire": "007fff"
+      },
+      "expect": {
+        "error": true
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-01",
+      "priority": "P0",
+      "category": "udpmessage",
+      "inputs": {
+        "addr": "127.0.0.1:5353",
+        "fragCount": 1,
+        "fragID": 0,
+        "packet": 7,
+        "payload": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "session": 4242
+      },
+      "expect": {
+        "bytes": "00001092000700010e3132372e302e302e313a35333533202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-02",
+      "priority": "P0",
+      "category": "udpmessage",
+      "inputs": {
+        "addr": "dns.example:53",
+        "fragCount": 3,
+        "fragID": 2,
+        "packet": 65535,
+        "payload": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70",
+        "session": 305419896
+      },
+      "expect": {
+        "bytes": "12345678ffff02030e646e732e6578616d706c653a3533505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-03",
+      "priority": "P0",
+      "category": "udpmessage",
+      "inputs": {
+        "addr": "[2001:db8::1]:443",
+        "fragCount": 1,
+        "fragID": 0,
+        "packet": 0,
+        "payload": "",
+        "session": 1
+      },
+      "expect": {
+        "bytes": "0000000100000001115b323030313a6462383a3a315d3a343433"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-04",
+      "priority": "P0",
+      "category": "udpmessage-negative",
+      "inputs": {
+        "wire": "00000009000903030c3132372e302e302e313a353301"
+      },
+      "expect": {
+        "error": true
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-05",
+      "priority": "P0",
+      "category": "udpmessage-negative",
+      "inputs": {
+        "wire": "00000009000900000c3132372e302e302e313a353301"
+      },
+      "expect": {
+        "error": true
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-06",
+      "priority": "P0",
+      "category": "udpmessage-negative",
+      "inputs": {
+        "wire": "00000009000900013f3132372e302e302e313a353301"
+      },
+      "expect": {
+        "error": true
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "U-07",
+      "priority": "P0",
+      "category": "udpmessage-negative",
+      "inputs": {
+        "wire": "00112233445566"
+      },
+      "expect": {
+        "error": true
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    },
+    {
+      "id": "A-01",
+      "priority": "P0",
+      "category": "auth",
+      "inputs": {
+        "auth": "s1-vector-auth-value"
+      },
+      "expect": {
+        "host": "hysteria",
+        "hysteria-auth": "s1-vector-auth-value",
+        "hysteria-cc-rx": "0",
+        "method": "POST",
+        "padding-max": 512,
+        "padding-min": 128,
+        "path": "/auth"
+      },
+      "sources": [
+        "protocol page text + S0 measured facts; this generator",
+        "python crosscheck.py (independent)"
+      ]
+    }
+  ],
+  "version": 1
+}

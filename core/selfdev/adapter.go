@@ -40,6 +40,7 @@ import (
 	"openproxy/core/kernel"
 	"openproxy/core/killswitch"
 	"openproxy/core/routecfg"
+	"openproxy/core/selfdev/hysteria2"
 	"openproxy/core/selfdev/shadowsocks"
 	"openproxy/core/selfdev/trojan"
 	"openproxy/core/selfdev/vless"
@@ -297,7 +298,7 @@ func (a *Adapter) startRouted(ctx context.Context, n *specnode.Node, nodeID stri
 		return kernel.NewError(kernel.KindInvalidConfig, "selfdev.Start",
 			"vless node carries fields that contradict its declared shape (transport fields on a raw/tcp node, or reality fields without security type reality)", nil)
 	}
-	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess" || n.Protocol == "vless") {
+	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess" || n.Protocol == "vless" || n.Protocol == "hysteria2") {
 		if ok, why := selfdevEligible(n); !ok {
 			return kernel.NewError(kernel.KindUnsupported, "selfdev.Start",
 				n.Protocol+" node is out of scope for the self-developed engine: "+why, nil)
@@ -467,6 +468,29 @@ func (a *Adapter) engineFor(n *specnode.Node) (engineClient, error) {
 			return nil, err
 		}
 		return vlessEngine{c: client}, nil
+	case "hysteria2":
+		sec := n.Security
+		var sni string
+		var alpn []string
+		var insecure bool
+		var pin string
+		if sec != nil {
+			sni, alpn, insecure, pin = sec.ServerName, sec.ALPN, sec.AllowInsecure, sec.CertificatePinSHA256
+		}
+		client, err := hysteria2.NewClient(hysteria2.Config{
+			Auth:          n.Hysteria2.Auth,
+			ObfsType:      n.Hysteria2.ObfsType,
+			ObfsPassword:  n.Hysteria2.ObfsPassword,
+			UDPEnabled:    n.UDP,
+			ServerName:    sni,
+			ALPN:          alpn,
+			AllowInsecure: insecure,
+			PinSHA256:     pin,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return hy2Engine{c: client}, nil
 	}
 	return nil, kernel.NewError(kernel.KindUnsupported, "selfdev.engineFor",
 		"no self-developed engine for protocol "+n.Protocol, nil)
@@ -585,13 +609,13 @@ func (a *Adapter) TestHandshakeNode(ctx context.Context, n *specnode.Node) (*ker
 			"vless node carries fields that contradict its declared shape (transport fields on a raw/tcp node, or reality fields without security type reality)", nil)
 	}
 	// Under the selfdev policy an out-of-scope Trojan/VMess/
-	// VLESS node is an error, not a silent reroute to sing-box
-	// (spec 02 section 4.4, spec 03 section 3.3): the
-	// forced-selfdev gear exists to prove the self-developed
-	// path, so falling back would hide the gap. (Under
-	// auto/singbox the same node routes to sing-box with the
-	// reason logged, per section 3.3.)
-	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess" || n.Protocol == "vless") {
+	// VLESS/Hysteria2 node is an error, not a silent reroute
+	// to sing-box (spec 02 section 4.4, spec 03 section 3.3):
+	// the forced-selfdev gear exists to prove the
+	// self-developed path, so falling back would hide the
+	// gap. (Under auto/singbox the same node routes to
+	// sing-box with the reason logged, per section 3.3.)
+	if a.Policy() == PolicySelfdev && (n.Protocol == "trojan" || n.Protocol == "vmess" || n.Protocol == "vless" || n.Protocol == "hysteria2") {
 		if ok, why := selfdevEligible(n); !ok {
 			return nil, kernel.NewError(kernel.KindUnsupported, "selfdev.TestHandshake",
 				n.Protocol+" node is out of scope for the self-developed engine: "+why, nil)
@@ -668,8 +692,76 @@ func selfdevEligible(n *specnode.Node) (bool, string) {
 		return vmessEligible(n)
 	case "vless":
 		return vlessEligible(n)
+	case "hysteria2":
+		return hysteria2Eligible(n)
 	}
 	return false, "not a self-developed protocol: " + n.Protocol
+}
+
+// hysteria2Eligible applies the Hysteria2 v1 scope (spec 05
+// section 3.4): the base form only - /auth authentication,
+// TCP streams, UDP datagrams, Salamander obfs, certificate
+// pinning (either stored dialect, see quicbase) - and only
+// non-Brutal sending. Out of scope, each with its own reason
+// (the reasons must not be merged: they are different
+// exclusions with different futures):
+//
+//   - port hopping (extraPorts): needs send-side address
+//     rotation the base layer does not do;
+//   - Gecko obfs: a separate obfuscation design, not in v1;
+//   - congestion new_reno/bbr: the pinned QUIC stack
+//     (quic-go v0.61.0) exposes no congestion-selection
+//     surface at all (S0 item 3) - the model cannot even
+//     carry these values today, so this branch is defensive;
+//   - uTLS fingerprint (fp): the control group itself
+//     rejects utls on QUIC outbounds ("unsupported usage for
+//     uTLS", S0 item 5) and the base stack has no fingerprint
+//     shaping; an fp-bearing node is a sing-box-only shape
+//     in practice today, routed there with the reason;
+//   - security types other than the plain TLS form
+//     (reality and friends are not Hysteria2 shapes).
+//
+// A pin value in NEITHER dialect is a configuration error,
+// surfaced by the engine constructor, not an eligibility
+// question.
+func hysteria2Eligible(n *specnode.Node) (bool, string) {
+	if n.Hysteria2 == nil {
+		return false, "missing hysteria2 credentials"
+	}
+	if n.Hysteria2.Auth == "" {
+		return false, "hysteria2 auth is empty"
+	}
+	switch n.Hysteria2.ObfsType {
+	case "", "salamander":
+		if n.Hysteria2.ObfsType == "salamander" && n.Hysteria2.ObfsPassword == "" {
+			return false, "salamander obfs without an obfs password"
+		}
+	case "gecko":
+		return false, "gecko obfs is out of scope for the self-developed engine"
+	default:
+		return false, "obfs type is out of scope for the self-developed engine: " + n.Hysteria2.ObfsType
+	}
+	if len(n.ExtraPorts) > 0 {
+		return false, "port hopping (extraPorts) is out of scope for the self-developed engine"
+	}
+	if sec := n.Security; sec != nil {
+		switch sec.Type {
+		case "", "none", "tls":
+		default:
+			return false, "security type " + sec.Type + " is out of scope for the self-developed engine"
+		}
+		if sec.Fingerprint != "" {
+			return false, "uTLS fingerprint (fp) is out of scope for the self-developed engine (the control group rejects utls on QUIC outbounds too)"
+		}
+		if sec.PublicKey != "" || sec.ShortID != "" || sec.SpiderX != "" {
+			return false, "hysteria2 node carries reality fields (publicKey/shortId/spiderX), which are not a hysteria2 shape"
+		}
+	}
+	switch n.TransportType() {
+	case "raw", "tcp", "":
+		return true, ""
+	}
+	return false, "transport " + n.TransportType() + " is out of scope for the self-developed engine"
 }
 
 // vmessEligible applies the VMess v1 scope (spec 03 section
@@ -902,6 +994,9 @@ func nodeFingerprint(n *specnode.Node) string {
 	if c := n.VLESS; c != nil {
 		fmt.Fprintf(h, "vless|%s|%s|%s|udp=%v", c.UUID, c.Flow, c.Encryption, n.UDP)
 	}
+	if c := n.Hysteria2; c != nil {
+		fmt.Fprintf(h, "hysteria2|%s|%s|%s|udp=%v|ports=%v", c.Auth, c.ObfsType, c.ObfsPassword, n.UDP, n.ExtraPorts)
+	}
 	if s := n.Security; s != nil {
 		fmt.Fprintf(h, "|sec:%s|%s|%v|%v|%s|%s", s.Type, s.ServerName, s.ALPN, s.AllowInsecure, s.Fingerprint, s.CertificatePinSHA256)
 	}
@@ -939,6 +1034,9 @@ func (a *Adapter) selfdevHandshake(ctx context.Context, n *specnode.Node) (*kern
 	}
 	if n.Protocol == "vless" {
 		return a.vlessHandshake(ctx, n)
+	}
+	if n.Protocol == "hysteria2" {
+		return a.hysteria2Handshake(ctx, n)
 	}
 	res := &kernel.HandshakeResult{NodeID: n.ID, TestedAt: time.Now()}
 	cred := n.Shadowsocks
@@ -1230,6 +1328,92 @@ func (a *Adapter) vlessHandshake(ctx context.Context, n *specnode.Node) (*kernel
 	// Reading the response runs the engine's strict
 	// response-header verification before any payload byte is
 	// yielded; a fallback answer never gets this far.
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	_ = resp.Body.Close()
+	res.OK = true
+	res.Latency = time.Since(start)
+	return res, nil
+}
+
+// hysteria2Handshake performs the probe with the
+// self-developed Hysteria2 engine, under the success rule of
+// spec 05 section 4.2 as measured in S0 item 7: the /auth
+// verdict is the protocol's own identity proof - success is
+// exactly status 233, a wrong credential on a masquerade-less
+// server is a 404, and a masquerade 200 answer is a FAILURE
+// (the control group judges it so, and the engine's
+// authenticate enforces the same rule). On top of the auth
+// leg, the probe target's HTTP response must actually come
+// back through a TCP stream, in the shared probe shape - the
+// auth leg alone does not prove the data path.
+func (a *Adapter) hysteria2Handshake(ctx context.Context, n *specnode.Node) (*kernel.HandshakeResult, error) {
+	res := &kernel.HandshakeResult{NodeID: n.ID, TestedAt: time.Now()}
+	eng, err := a.engineFor(n)
+	if err != nil {
+		res.Error = kernel.NewError(kernel.KindHandshakeFailed, "selfdev.TestHandshake",
+			"self-developed engine refused the node", err)
+		return res, nil
+	}
+	client := eng.(hy2Engine).c
+	probe, err := url.Parse(a.opts.ProbeURL)
+	if err != nil || probe.Host == "" {
+		return nil, kernel.NewError(kernel.KindInternal, "selfdev.TestHandshake",
+			"invalid probe URL", err)
+	}
+	probeHost := probe.Hostname()
+	probePort := 80
+	if p := probe.Port(); p != "" {
+		fmt.Sscanf(p, "%d", &probePort)
+	}
+	parentCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.opts.ProbeTimeout)
+		defer cancel()
+	}
+	serverAddr := net.JoinHostPort(n.Server, strconv.Itoa(n.Port))
+	target := shadowsocks.Addr{Host: probeHost, Port: probePort}
+
+	start := time.Now()
+	// Leg 1: the /auth verdict (233 or failure) on its own
+	// connection - the protocol-level identity proof.
+	if _, err := client.Authenticate(ctx, serverAddr); err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	// Leg 2: the probe fetch through a TCP stream.
+	conn, err := client.DialTCP(ctx, serverAddr, target)
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, parentCtx.Err()
+		}
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	path := probe.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, probe.Host)
+	if _, err := io.WriteString(conn, req); err != nil {
+		res.Error = asHandshakeError(err)
+		return res, nil
+	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		if parentCtx.Err() != nil {
